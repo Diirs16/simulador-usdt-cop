@@ -1,0 +1,232 @@
+"""Prueba automática de la interfaz (``python -m simulador --smoke``): sin red ni diálogos."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import time
+from types import SimpleNamespace
+
+from .. import api, motor
+from ..motor import Parametros, fmt_num
+from .comun import AMBAR
+from .textos import CUENTA_MANUAL, PERFIL_DAVI, PRESETS
+
+
+class SmokeMixin:
+    """Recorre la aplicación de punta a punta y lanza ``AssertionError`` si algo falla."""
+
+    def _procesar(self, veces: int = 5, pausa: float = 0.05):
+        for _ in range(veces):
+            self.update()
+            time.sleep(pausa)
+        self.update()
+
+    def _esperar_p2p(self, limite_s: float = 10.0):
+        """Procesa eventos hasta que termine la consulta P2P en curso."""
+        fin = time.monotonic() + limite_s
+        while self._consultando_p2p and time.monotonic() < fin:
+            self.update()
+            time.sleep(0.03)
+        assert not self._consultando_p2p, "la consulta P2P simulada no terminó"
+
+    def _smoke_inicio(self) -> str:
+        """El primer cálculo automático llena Inicio, Resultados y Gráficos."""
+        assert self.resultados and len(self.resultados) == self.N_OPERACIONES, "no hubo cálculo inicial"
+        for tj in self.fila_kpi_inicio.tarjetas.values():
+            assert tj.valor not in ("", "-"), "tarjeta de Inicio vacía"
+        assert not self.hay_pendiente
+        assert "Glosario" in self.txt_ayuda.get("1.0", "end")
+        return f"inicio: cálculo automático y tarjetas ({self.fila_kpi_inicio.tarjetas['neto'].valor}) ok"
+
+    def _smoke_p2p(self) -> str:
+        """Bloque P2P con datos simulados: éxito, «Copiar a operaciones» y fallo de red."""
+        def transporte_ok(cuerpo, _timeout):
+            return api.respuesta_p2p_ejemplo(cuerpo["tradeType"])
+
+        def transporte_falla(_cuerpo, _timeout):
+            raise api.ErrorConsulta("smoke: sin red")
+
+        self.var_p2p_metodo.set("Nequi")
+        self.var_p2p_monto.set("500.000")
+        self.consultar_p2p(transporte=transporte_ok, limitador=None)
+        self._esperar_p2p()
+        assert self.p2p is not None and self.p2p.ok, f"P2P simulado falló: {self.p2p and self.p2p.error}"
+        assert len(self.tree_p2p["compra"].get_children()) == 6
+        assert len(self.tree_p2p["venta"].get_children()) == 6
+        r = self.p2p_resumen
+        assert r.compra.mejor == 3463.0 and r.venta.mejor == 3460.0 and r.spread_cop == -3.0
+        texto = self.txt_p2p.get("1.0", "end")
+        assert "Si compra y vende ya mismo" in texto and "ask spot" in texto, "resumen P2P incompleto"
+
+        antes = [(f.compra.get(), f.venta.get()) for f in self.filas_op]
+        self.var_p2p_destino.set("filas")
+        self.var_p2p_filas.set("2,4-5")
+        assert self.usar_p2p_en_operaciones() == [1, 3, 4]
+        assert self.filas_op[1].compra.get() == "3.463" and self.filas_op[1].venta.get() == "3.460"
+        assert (self.filas_op[0].compra.get(), self.filas_op[0].venta.get()) == antes[0]
+        assert self.hay_pendiente, "no apareció el aviso de cambios sin calcular"
+        self.var_p2p_destino.set("todas")
+        assert self.usar_p2p_en_operaciones() == list(range(self.N_OPERACIONES))
+        assert "COTIZADOS" in self.var_origen_precios.get()
+        assert self.analizar(), "Calcular con precios P2P falló"
+        assert not self.hay_pendiente, "el aviso de cambios no se ocultó al calcular"
+        n_pierde = self.resumen.n_pierde
+
+        antes = [(f.compra.get(), f.venta.get()) for f in self.filas_op]
+        self.consultar_p2p(transporte=transporte_falla, limitador=None)
+        self._esperar_p2p()
+        assert not self.p2p.ok and "no disponible" in self.var_estado_p2p.get()
+        assert "error" in self.tree_p2p["compra"].item(self.tree_p2p["compra"].get_children()[0], "tags")
+        assert [(f.compra.get(), f.venta.get()) for f in self.filas_op] == antes
+        assert self.btn_usar_p2p.instate(["disabled"])
+        self.cargar_ejemplo()
+        return (f"P2P simulado: compra 3.463 / venta 3.460, copiar a operaciones ok "
+                f"({n_pierde}/{self.N_OPERACIONES} pierden), fallo de red ok, aviso de cambios ok")
+
+    def _smoke_perfil_davi(self) -> str:
+        """Perfil Davivienda + Daviplata: valores, estados ⚠, selector de cuenta, tope y P2P."""
+        def naranja(nombre):
+            return self.colores_estado(nombre) == AMBAR
+
+        self.var_preset.set(PERFIL_DAVI)
+        self.aplicar_preset()
+        p = self.leer_parametros()
+        assert (p.fijo_compra_cop, p.fijo_venta_cop, p.gmf_exento_uvt) == (0, 0, 65), "perfil Davi mal aplicado"
+        assert p.gmf_entrada_activo and not p.gmf_salida_activo
+        assert round(p.tope_exento_cop) == 3_404_310 and round(p.tope_movimientos_cop) == 11_024_727
+        assert self.var_p2p_metodo.get() == "Daviplata", "el perfil no puso Daviplata como método P2P"
+        assert self.var_cuenta.get() == motor.CUENTA_DAVIPLATA
+        for nombre in ("gmf_salida_activo", "costo_retiro_extra_cop", "retiros_gratis_mes", "slippage_compra_cop"):
+            assert naranja(nombre), f"{nombre} debería mostrarse con ⚠"
+        assert not naranja("gmf_exento_uvt") and not naranja("fijo_compra_cop")
+        assert "210,5 UVT" in self.var_tope_movs.get()
+        assert "Según el informe" in self._ayuda_param["gmf_exento_uvt"].texto
+
+        cupos = {}
+        for cuenta in (motor.CUENTA_DAVIVIENDA_MARCADA, motor.CUENTA_DAVIVIENDA_NO_MARCADA,
+                       motor.CUENTA_DAVIPLATA):
+            self.var_cuenta.set(cuenta)
+            self.aplicar_cuenta()
+            cupos[cuenta] = self.leer_parametros().tope_exento_cop
+            if cuenta == motor.CUENTA_DAVIVIENDA_MARCADA:
+                assert naranja("gmf_exento_uvt") and naranja("fijo_compra_cop")
+        assert [round(v) for v in cupos.values()] == [18_330_900, 0, 3_404_310], cupos
+
+        assert self.analizar(), "Calcular con el perfil Davi falló"
+        res = self.resumen
+        assert res.tope_movimientos_superado_en, "no se advirtió el tope de 210,5 UVT"
+        assert "210,5 UVT" in self.var_aviso_tope.get()
+        assert "210,5 UVT" in self.lbl_aviso_tope_res.cget("text")
+        texto = self.txt.get("1.0", "end")
+        assert "Tope mensual de movimientos" in texto and "CONTRADICTORIO" in texto
+
+        cuerpos = []
+
+        def transporte(cuerpo, _timeout):
+            cuerpos.append(cuerpo)
+            return api.respuesta_p2p_ejemplo(cuerpo["tradeType"])
+
+        self.consultar_p2p(transporte=transporte, limitador=None)
+        self._esperar_p2p()
+        assert self.p2p.ok and self.p2p.identificador == "Daviplata"
+        assert all(c["payTypes"] == ["Daviplata"] for c in cuerpos)
+
+        self.restablecer_parametros()
+        assert self.leer_parametros() == Parametros() and not self.estados_activos
+        assert self.var_cuenta.get() == CUENTA_MANUAL and not self.var_tope_movs.get()
+        return (f"perfil Davivienda + Daviplata: cupos 350/0/65 UVT ok, tope 210,5 UVT superado en la "
+                f"op. #{res.tope_movimientos_superado_en}, estados ⚠ ok, P2P Daviplata simulado ok")
+
+    def ejecutar_smoke(self) -> list[str]:
+        """Recorre la app de punta a punta sin red ni diálogos. Lanza si algo falla."""
+        informe = []
+        self._procesar()
+        informe.append(self._smoke_inicio())
+
+        # Precio de referencia en modo offline + ingreso manual.
+        self._mostrar_precios({k: api.Cotizacion(api.NOMBRES_FUENTE[k], False, error="smoke: sin red")
+                               for k, _ in api.FUENTES})
+        assert "OFFLINE" in self.var_estado_precio.get()
+        self.var_bid.set("3.459")
+        self.var_ask.set("3460")
+        self.var_trm.set("3.498,46")
+        self.calcular_diferencias()
+        assert "Para no perder" in self.txt_precio.get("1.0", "end")
+        assert self.tj_ask.valor.startswith("$ 3.460"), self.tj_ask.valor
+        informe.append("precio offline + cálculo manual + tarjetas: ok")
+
+        informe.append(self._smoke_p2p())
+
+        # Perfiles.
+        self.var_preset.set(list(PRESETS)[1])
+        self.aplicar_preset()
+        assert self.leer_parametros().comision_compra_pct == 0.1
+        self.restablecer_parametros()
+        assert self.leer_parametros() == Parametros()
+        informe.append(self._smoke_perfil_davi())
+
+        # Cálculo de las 10 operaciones y detalle.
+        assert self.analizar(), "Calcular falló"
+        res = self.resumen
+        assert len(self.tree.get_children()) == self.N_OPERACIONES + 1
+        texto = self.txt.get("1.0", "end")
+        assert texto.count("Operación #") == self.N_OPERACIONES and "Conclusiones" in texto
+        assert "•" in self.txt_conclusiones.get("1.0", "end")
+        self.nb.select(self.tab_analisis)
+        self.tree.selection_set("op7")
+        self._procesar(2)
+        assert "#7" in self.lbl_detalle_titulo.cget("text"), "el detalle no siguió a la selección"
+        assert len(self.tree_detalle.get_children()) >= 20
+        informe.append(f"resultados: {res.n_gana} ganan / {res.n_equilibrio} igual / {res.n_pierde} pierden, "
+                       f"neto {fmt_num(res.neto_total, 0)} COP, detalle por operación ok")
+
+        # Configuración en una o dos columnas según el ancho.
+        self.nb.select(self.tab_parametros)
+        self._procesar(2)
+        assert self._columnas_grupo == 2, f"se esperaban 2 columnas, hay {self._columnas_grupo}"
+
+        # Gráficos: dibujo, tooltip y redibujado.
+        self.nb.select(self.tab_graficos)
+        for i, g in enumerate(self.graficos):
+            self.nb_graf.select(i)
+            self.update()
+            g.redibujar()
+            n_items = len(g.find_all())
+            assert n_items > 30, f"{type(g).__name__}: solo {n_items} elementos"
+            item = next(iter(g._tips))
+            x0, y0, x1, y1 = g.bbox(item)
+            g._al_mover(SimpleNamespace(x=(x0 + x1) // 2, y=(y0 + y1) // 2))
+            assert g.find_withtag("tooltip"), f"{type(g).__name__}: sin tooltip"
+            g._ocultar_tip()
+            informe.append(f"{type(g).__name__}: {n_items} elementos, tooltip ok")
+        g = self.g_cascada
+        ancho_antes = g.winfo_width()
+        self.geometry("1000x680")
+        limite = time.monotonic() + 3.0
+        while g.winfo_width() >= ancho_antes and time.monotonic() < limite:
+            self.update()
+            time.sleep(0.05)
+        self._procesar()
+        assert g.winfo_width() < ancho_antes and g.find_all(), (
+            f"no se redibujó al redimensionar (ventana {self.winfo_width()}px, gráfico "
+            f"{ancho_antes}px -> {g.winfo_width()}px)")
+        assert g.bbox("all")[2] <= g.winfo_width() + 2, "el dibujo no se ajustó al nuevo ancho"
+        self.nb.select(self.tab_parametros)
+        self._procesar(2)
+        assert self._columnas_grupo == 1, "la configuración no pasó a una columna en ventana angosta"
+        informe.append(f"redimensionado: {ancho_antes}px -> {g.winfo_width()}px, configuración a 1 columna ok")
+
+        # Exportación en carpeta temporal (se borra al salir).
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_ruta = self.exportar_csv(os.path.join(tmp, "a.csv"))
+            md_ruta = self.exportar_md(os.path.join(tmp, "r.md"))
+            with open(csv_ruta, encoding="utf-8-sig") as f:
+                assert len(f.read().splitlines()) == self.N_OPERACIONES + 2, "CSV con filas inesperadas"
+            with open(md_ruta, encoding="utf-8") as f:
+                assert "## Conclusiones" in f.read()
+        informe.append("exportación CSV y .md: ok")
+
+        if self.errores_callback:
+            raise RuntimeError("Errores en callbacks de Tk:\n" + "\n".join(self.errores_callback))
+        return informe
