@@ -5,7 +5,7 @@ Uso (desde la carpeta del proyecto):
     python -m simulador --smoke    prueba automática de punta a punta (sin red) y se cierra
 
 Pestañas: Inicio, 1 · Mi configuración, 2 · Precios del mercado, 3 · Mis operaciones,
-4 · Resultados, 5 · Gráficos, 6 · Maker (COP) y Ayuda. Las fórmulas están en ``simulador/motor.py``
+4 · Resultados, 5 · Gráficos, 6 · Maker (COP), 7 · Mi cuenta y movimientos y Ayuda. Las fórmulas están en ``simulador/motor.py``
 (sección 5 de ``investigacion/investigacion_dolar.md``).
 
 Aviso: herramienta educativa. No es asesoría financiera, tributaria ni legal.
@@ -23,6 +23,7 @@ from .. import motor
 from ..motor import Parametros, fmt_cop
 from .comun import configurar_estilos
 from .pestana_config import ConfigMixin
+from .pestana_cuenta import CuentaMixin
 from .pestana_graficos import GraficosMixin
 from .pestana_inicio import AyudaMixin, InicioMixin
 from .pestana_maker import MakerMixin
@@ -34,7 +35,7 @@ from .textos import AVISO_EDUCATIVO
 
 
 class App(InicioMixin, ConfigMixin, MercadoMixin, OperacionesMixin, ResultadosMixin, GraficosMixin,
-          MakerMixin, AyudaMixin, SmokeMixin, tk.Tk):
+          MakerMixin, CuentaMixin, AyudaMixin, SmokeMixin, tk.Tk):
     """Ventana principal. Cada pestaña vive en su propio módulo (mixins)."""
 
     N_OPERACIONES = 10
@@ -63,6 +64,7 @@ class App(InicioMixin, ConfigMixin, MercadoMixin, OperacionesMixin, ResultadosMi
         self._tab_resultados()
         self._tab_graficos()
         self._tab_maker()
+        self._tab_cuenta()
         self._tab_ayuda()
 
         self.var_estado = tk.StringVar(value="Listo.")
@@ -143,6 +145,10 @@ class App(InicioMixin, ConfigMixin, MercadoMixin, OperacionesMixin, ResultadosMi
                     self._mostrar_p2p(datos)
                 elif tipo == "credenciales":
                     self._mostrar_credenciales(datos)
+                elif tipo == "cuenta_progreso":
+                    self._progreso_cuenta(datos)
+                elif tipo == "cuenta_fin":
+                    self._fin_sync_cuenta(datos)
         except queue.Empty:
             pass
         self.after(150, self._revisar_cola)

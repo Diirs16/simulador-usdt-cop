@@ -281,6 +281,88 @@ class SmokeMixin:
         assert "no configuradas" in self.var_estado_cred.get(), self.var_estado_cred.get()
         return "credenciales: indicador «no configuradas» sin red ok"
 
+    def _esperar_sync(self, limite_s: float = 15.0):
+        fin = time.monotonic() + limite_s
+        while self._sincronizando and time.monotonic() < fin:
+            self.update()
+            time.sleep(0.02)
+        self._procesar(2, 0.01)
+        assert not self._sincronizando, "la sincronización simulada no terminó"
+
+    def _smoke_cuenta(self) -> str:
+        """Pestaña 7 con Binance simulado: sincroniza dos veces (sin duplicar), filtra, exporta y
+        rechaza una clave con permiso de retiro. Todo en una carpeta temporal, sin red."""
+        import zipfile
+        from pathlib import Path
+        from .. import credenciales, movimientos as mv
+        from ..binance_simulado import PERMISOS_LECTURA, TransporteSimulado
+        original = self.base_mov
+        key, secret = "smokeKEY" + "a1" * 28, "smokeSECRET" + "b2" * 26
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                almacen = credenciales.AlmacenMemoria()
+                ruta_cred = os.path.join(d, "binance.enc")
+                credenciales.guardar_credenciales(key, secret, ruta_cred, almacen)
+                self.base_mov = mv.BaseMovimientos(os.path.join(d, "datos", "movimientos.db"))
+                ahora = int(time.time() * 1000)
+                kw = dict(ruta_cred=ruta_cred, almacen=almacen, url_base="http://127.0.0.1:9",
+                          pausa=0, pausa_pesada=0, ahora_ms=ahora)
+                self.nb.select(self.tab_cuenta)
+                for _ in range(2):  # la segunda vez no debe duplicar nada
+                    self.sincronizar_movimientos(transporte=TransporteSimulado(ahora), **kw)
+                    self._esperar_sync()
+                    r = self.ultimo_resultado_sync
+                    assert r.ok, r.mensaje
+                assert r.nuevos == 0 and self.base_mov.contar() == 12, (r, self.base_mov.contar())
+                assert len(self.tree_mov.get_children()) == 12
+                assert self.tj_tot_entradas.valor == "299,8 USDT", self.tj_tot_entradas.valor
+                assert self.tj_tot_salidas.valor == "225,25 USDT", self.tj_tot_salidas.valor
+                assert self.tj_tot_comisiones.valor == "1,45 USDT", self.tj_tot_comisiones.valor
+                assert self.tj_saldo_fondos.valor == "330,75", self.tj_saldo_fondos.valor
+                assert self.tj_saldo_total.valor == "481,25", self.tj_saldo_total.valor
+
+                self.var_f_dir.set("Salidas")
+                self.aplicar_filtros_cuenta()
+                filas = [self.tree_mov.item(i, "values") for i in self.tree_mov.get_children()]
+                assert filas and all(f[1] == "Salida" for f in filas), filas
+                self.var_f_tipo.set("P2P Venta")
+                self.aplicar_filtros_cuenta()
+                assert len(self.tree_mov.get_children()) == 2
+                self.var_f_desde.set("2026-13-01")
+                try:
+                    self.aplicar_filtros_cuenta()
+                    raise AssertionError("una fecha inválida no dio error")
+                except RuntimeError as e:
+                    assert "AAAA-MM-DD" in str(e)
+                self.limpiar_filtros_cuenta()
+                assert len(self.tree_mov.get_children()) == 12
+
+                ruta_csv = self.exportar_movimientos_csv(os.path.join(d, "m.csv"))
+                ruta_xlsx = self.exportar_movimientos_xlsx(os.path.join(d, "m.xlsx"))
+                with open(ruta_csv, encoding="utf-8-sig") as f:
+                    assert len(f.read().splitlines()) == 13
+                with zipfile.ZipFile(ruta_xlsx) as z:
+                    assert z.read("xl/worksheets/sheet1.xml").count(b"<row ") == 13
+                for ruta in [*Path(d, "datos").rglob("*"), Path(ruta_csv), Path(ruta_xlsx)]:
+                    if ruta.is_file():
+                        datos = ruta.read_bytes()
+                        assert key.encode() not in datos and secret.encode() not in datos, ruta.name
+                assert key not in self.var_estado_cuenta.get()
+
+                peligrosa = TransporteSimulado(ahora, permisos={**PERMISOS_LECTURA, "enableWithdrawals": True})
+                self.sincronizar_movimientos(transporte=peligrosa, **kw)
+                self._esperar_sync()
+                assert not self.ultimo_resultado_sync.ok
+                assert "RECHAZADA" in self.var_estado_cuenta.get(), self.var_estado_cuenta.get()
+                assert [r[1] for r in peligrosa.peticiones] == ["/sapi/v1/account/apiRestrictions"]
+                assert self.base_mov.contar() == 12
+            finally:
+                self.base_mov = original
+                self.var_estado_cuenta.set("")
+                self.recargar_cuenta()
+        return ("mi cuenta: 12 movimientos sin duplicar al re-sincronizar, totales 299,8/225,25/1,45 USDT, "
+                "filtros, CSV/XLSX sin secretos y clave con retiro rechazada ok")
+
     def ejecutar_smoke(self) -> list[str]:
         """Recorre la app de punta a punta sin red ni diálogos. Lanza si algo falla."""
         informe = []
@@ -373,6 +455,7 @@ class SmokeMixin:
         informe.append("exportación CSV y .md: ok")
         informe.append(self._smoke_pocas_operaciones())
         informe.append(self._smoke_maker())
+        informe.append(self._smoke_cuenta())
 
         if self.errores_callback:
             raise RuntimeError("Errores en callbacks de Tk:\n" + "\n".join(self.errores_callback))

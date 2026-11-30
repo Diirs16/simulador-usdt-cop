@@ -12,3 +12,15 @@ ejecutable/
 *.enc
 secretos/
 *.key
+
+# Datos de la cuenta (movimientos) y exportaciones: nunca al repositorio
+datos/
+exportes/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+movimientos*.csv
+movimientos*.xlsx

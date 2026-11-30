@@ -21,7 +21,7 @@ credenciales opcionales de Binance, ver más abajo):
 ```powershell
 python -m simulador            # abre la interfaz
 python -m simulador --smoke    # prueba automática de punta a punta (sin red) y se cierra
-python -m unittest -v          # pruebas del motor y del parseo/cálculos P2P (sin red)
+python -m unittest -v          # pruebas del motor, P2P, credenciales y movimientos (sin red)
 python -m simulador.api        # consulta las fuentes de precio y Binance P2P desde la consola
 ```
 
@@ -44,6 +44,7 @@ La ventana abre con 10 operaciones de ejemplo **ya calculadas**. Las pestañas s
 | **4 · Resultados** | Tarjetas de resumen (la del cupo exento incluye el margen mínimo si el cupo se agota), aviso de cupo agotado, tabla de operaciones (clic = detalle línea por línea a la derecha, con «Dinero que sale (paga 4x1000)» y «Dinero que entra (no paga)»), conclusiones automáticas e informe completo («Cupo exento usado» y «Subida mínima con el cupo agotado»). Botones para guardar en CSV (Excel) y Markdown. |
 | **5 · Gráficos** | Ganancia por operación, precios contra el mínimo, costos por operación y cascada total (con tooltips). |
 | **6 · Maker (COP)** | Ciclo inverso como maker, en pesos: vende USDT a una tasa, recibe COP y recompra USDT a otra. Tabla *Capital inicial → Tasa venta → COP recibidos → 4x1000 → Tasa compra → USDT recomprados → Comisión de la plataforma → Capital final → Ganancia neta*, calculada en vivo, con el equilibrio de cada tasa y la diferencia mínima venta−recompra (con el cupo actual y agotado). Un panel indica qué comparte con «Mi configuración» (🔗) y qué es solo de la pestaña (✎). |
+| **7 · Mi cuenta y movimientos** | Opcional, con la clave de **solo lectura**. «Sincronizar movimientos» descarga los saldos (Spot y Fondos, libre y bloqueado) y **todas las entradas y salidas** con su comisión: depósitos y retiros cripto, P2P, Spot, Convert, Binance Pay y transferencias Spot ↔ Fondos. Se guardan en este equipo sin duplicar. Filtros por dirección, tipo, moneda y fechas; tabla con fecha, dirección, tipo, activo/par, monto bruto, comisión, monto neto, estado e ID; totales de entradas, salidas y comisiones por moneda, y exportación a CSV y XLSX. Ver [Mi cuenta y movimientos](#mi-cuenta-y-movimientos-pestaña-7). |
 | **? Ayuda** | Cómo usarlo, significado de los colores y glosario (ask, bid, spread, slippage, 4x1000, UVT…). |
 
 El botón **▶ Calcular (F5)** está siempre arriba a la derecha. Si cambia un dato sin recalcular,
@@ -59,6 +60,10 @@ simulador/                 código de la aplicación (paquete Python)
   api.py                   precios de referencia y Binance P2P
   graficos.py              gráficos en tkinter.Canvas
   exportar.py              CSV y Markdown
+  credenciales.py          clave de Binance cifrada (solo lectura)
+  binance_privado.py       cliente firmado de solo lectura (lista blanca de rutas)
+  movimientos.py           movimientos de la cuenta: clasificación, SQLite, sincronización, CSV/XLSX
+  binance_simulado.py      Binance falso (sin red) para pruebas y --smoke
   interfaz/                ventana tkinter, un módulo por pestaña
 pruebas/                   pruebas unittest
 herramientas/              script para compilar el .exe
@@ -72,13 +77,16 @@ prompts/                   prompts de cada fase (solo referencia)
 | `simulador/motor.py` | Lógica pura: parámetros (`Parametros`), fórmulas de la sección 5 del informe, operación, simulación secuencial con el cupo exento del 4x1000, formato y conclusiones automáticas. |
 | `simulador/api.py` | Precios de referencia sin claves: Binance `bookTicker` y `ticker/price` (USDT/COP), TRM de datos.gov.co, CoinGecko, open.er-api.com y currency-api (respaldos). Consultas en paralelo con timeout de 6 s; si fallan, se ingresan a mano. Además, anuncios reales de **Binance P2P** (endpoint interno no oficial) y sus cálculos: mejor precio, mediana, profundidad, spread de ida y vuelta y diferencias con spot/TRM. |
 | `simulador/credenciales.py` | Credenciales de Binance cifradas (Fernet + Administrador de credenciales de Windows), objeto enmascarado y sanitización de mensajes. |
-| `simulador/binance_privado.py` | Cliente firmado de solo lectura: verifica permisos (`apiRestrictions`) y consulta el saldo USDT. |
+| `simulador/binance_privado.py` | Cliente firmado de solo lectura: verifica permisos (`apiRestrictions`), solo firma rutas de una lista blanca de consulta y trae saldos e historiales (depósitos, retiros, P2P, Spot, Convert, Pay, transferencias). |
+| `simulador/movimientos.py` | Clasificación ENTRADA/SALIDA/INTERNO con comisión y neto (`Decimal`), base SQLite local sin duplicados, sincronización incremental por ventanas de fecha y exportación CSV/XLSX (sin dependencias). |
+| `simulador/binance_simulado.py` | Binance falso con datos de ejemplo, ventanas y paginación, para las pruebas y `--smoke`. |
+| `pruebas/tests_movimientos.py` | Pruebas sin red: comisiones y neto por fuente, idempotencia, ventanas y paginación, cancelar, errores (sin conexión, 401, vacío, JSON inválido, 429, timeout), clave con retiro, ausencia de secretos y exportación. |
 | `herramientas/guardar_credenciales.py` | Script interactivo para guardar o borrar las credenciales (entrada oculta). |
 | `pruebas/tests_credenciales.py` | Pruebas con claves falsas: cifrado, ausencia de secretos en disco/logs/trazas, permisos, errores 401/timeout/red con servidor local y vectores HMAC. |
 | `simulador/graficos.py` | Gráficos en `tkinter.Canvas`: barras +/−, líneas, barras apiladas y cascada, con ejes, grilla, miles en COP, leyenda, tooltips y redibujado al redimensionar. |
 | `simulador/exportar.py` | Exportación a CSV (`;`, coma decimal, para Excel en español) y resumen Markdown. |
 | `simulador/interfaz/app.py` | Ventana principal: encabezado con «Calcular», aviso de cambios sin calcular, pestañas y barra de estado. |
-| `simulador/interfaz/pestana_*.py` | Una pestaña por archivo: `inicio` (Inicio y Ayuda), `config`, `mercado`, `operaciones`, `resultados`, `graficos`, `maker`. |
+| `simulador/interfaz/pestana_*.py` | Una pestaña por archivo: `inicio` (Inicio y Ayuda), `config`, `mercado`, `operaciones`, `resultados`, `graficos`, `maker`, `cuenta`. |
 | `simulador/interfaz/textos.py` | Textos en lenguaje sencillo: nombres y ayudas de cada parámetro, grupos, perfiles y glosario. |
 | `simulador/interfaz/comun.py` | Estilo visual, números en formato colombiano, globos de ayuda «?» y tarjetas. |
 | `simulador/interfaz/smoke.py` | Prueba automática de la interfaz (`--smoke`). |
@@ -209,6 +217,46 @@ sanitizan (`credenciales.sanitizar`) y la firma o la clave nunca se registran.
 **Revocar o rotar.** Elimine la clave en Binance (Gestión de API) y cree otra; vuelva a ejecutar
 `python herramientas/guardar_credenciales.py` (sobrescribe el archivo). Para borrarlas de este
 equipo: `python herramientas/guardar_credenciales.py --borrar` (archivo cifrado y clave maestra).
+
+## Mi cuenta y movimientos (pestaña 7)
+
+Usa la misma clave de **solo lectura** de la sección anterior. Nada se descarga hasta pulsar
+**«Sincronizar movimientos»**; la consulta corre en segundo plano (la ventana no se congela) y se
+puede cancelar conservando lo descargado. Antes de consultar se verifican los permisos: si la clave
+puede retirar, operar o transferir, **no se consulta nada**.
+
+| Fuente | Endpoint (lectura) | Dirección | Comisión | Neto |
+|---|---|---|---|---|
+| Saldos Spot / Fondos | `GET /api/v3/account`, `POST /sapi/v1/asset/get-funding-asset` | — | — | libre y bloqueado (Fondos: bloqueado + congelado + retirando) |
+| Depósitos | `GET /sapi/v1/capital/deposit/hisrec` | Entrada | 0 | = bruto |
+| Retiros | `GET /sapi/v1/capital/withdraw/history` | Salida | costo de red (`transactionFee`) | bruto + red (lo debitado) |
+| P2P | `GET /sapi/v1/c2c/orderMatch/listUserOrderHistory` | Compra = entrada, venta = salida | `commission` (o `takerCommission`) | entrada: bruto − comisión; salida: bruto + comisión; además los COP pagados/recibidos |
+| Spot | `GET /api/v3/myTrades` (por par `{activo}USDT`) | dos piernas: la que entra y la que sale | `commission` en `commissionAsset` (si es BNB, aparte) | según la pierna |
+| Convert | `GET /sapi/v1/convert/tradeFlow` | dos piernas | 0 (va en la tasa) | = bruto |
+| Binance Pay | `GET /sapi/v1/pay/transactions` | por el signo del monto | 0 | = bruto |
+| Transferencias | `GET /sapi/v1/asset/transfer` (`MAIN_FUNDING`, `FUNDING_MAIN`) | Interno | 0 | no suma a los totales |
+
+**Totales.** Suman solo los movimientos completados, **por moneda** (nunca mezcla USDT con BTC).
+Cancelados, fallidos, pendientes y transferencias internas se guardan y se ven en gris, pero no suman.
+
+**Base local.** SQLite en `%LOCALAPPDATA%\SimuladorUSDT\datos\movimientos.db` (fuera del proyecto y
+de OneDrive, con permisos solo para su usuario; otra carpeta con `SIMULADOR_DIR_DATOS`). Cada
+movimiento tiene una clave única sacada del id de Binance (`p2p:{orderNumber}`, `retiro:{id}`,
+`spot:{par}:{id}:base`…): sincronizar otra vez **no duplica** y actualiza los pendientes que cambiaron
+de estado. Los montos se guardan como texto decimal exacto. Antes de cada sincronización se hace una
+copia en `datos\respaldos\` (se conservan las 5 últimas). No se guardan la clave, direcciones de
+billetera ni correos de la contraparte (solo su apodo).
+
+**Rangos y límites.** La primera vez se traen los últimos 12 meses por ventanas (90 días depósitos y
+retiros, 30 días P2P, Convert y Pay; transferencias solo 6 meses, límite de Binance); después, solo
+desde la última sincronización (repasando 3 días). Hay pausas entre consultas. Un `429`/`418` (límite
+de Binance), una clave inválida o la falta de conexión detienen la sincronización sin perder lo ya
+guardado; un tiempo de espera se reintenta dos veces; si una sola fuente falla se omite con un aviso.
+
+**Por confirmar con un movimiento real.** Binance no documenta con precisión dos detalles: que el
+`amount` de un retiro excluye el costo de red y que la `commission` de P2P no viene ya restada de
+`amount`. Si al comparar con la app de Binance no coincide, basta ajustar la función de esa fuente en
+`simulador/movimientos.py`.
 
 ## Modelo (sección 5 del informe)
 

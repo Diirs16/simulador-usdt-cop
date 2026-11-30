@@ -174,6 +174,27 @@ AYUDAS_MAKER = {
     "red": "Costo de red (USDT): se resta al final solo si mueve los USDT por la blockchain (retiro o "
            "envío externo). Dentro de Binance P2P es 0.",
 }
+#: Ayudas «?» de la pestaña «7 · Mi cuenta y movimientos».
+AYUDAS_CUENTA = {
+    "sincronizar": "Descarga de Binance, con su clave de SOLO LECTURA, los saldos y los movimientos de los "
+                   "últimos 12 meses (la primera vez) o lo nuevo (después), y los guarda en este equipo sin "
+                   "duplicar. Si la clave puede retirar u operar, se rechaza y no se consulta nada. La clave "
+                   "nunca se muestra ni se guarda en la base.",
+    "spot": "USDT en la billetera Spot: libre (disponible) + bloqueado (en órdenes abiertas).",
+    "fondos": "USDT en la billetera de Fondos, donde quedan los USDT de P2P y Pay. Bloqueado incluye lo "
+              "congelado en órdenes P2P y lo que se está retirando.",
+    "total": "Spot + Fondos. No incluye Earn, Futuros ni Margen.",
+    "otros": "Otros activos con saldo en Spot o Fondos (cantidades, sin convertir a pesos).",
+    "fechas": "Escriba las fechas como AAAA-MM-DD (p. ej. 2026-11-01), en hora de Colombia. Puede dejar "
+              "una o las dos vacías.",
+    "entradas": "Suma del monto NETO que entró (bruto − comisión) de los movimientos completados, por "
+                "moneda; nunca se suman monedas distintas. En P2P se muestran además los pesos.",
+    "salidas": "Suma del monto NETO que salió (bruto + comisión, p. ej. retiro + costo de red) de los "
+               "movimientos completados, por moneda.",
+    "comisiones": "Comisiones pagadas por moneda: costo de red de los retiros, comisión de trading Spot "
+                  "(puede ser en BNB) y comisión P2P de maker/taker. Convert no muestra comisión: va "
+                  "incluida en la tasa.",
+}
 PRESET_DEFECTO = next(iter(PRESETS))
 PERFIL_DAVI = motor.NOMBRE_PERFIL_DAVIVIENDA
 CUENTA_MANUAL = "La que configure abajo (manual)"
@@ -215,6 +236,12 @@ GLOSARIO = [
                             "pequeña tarifa en USDT."),
     ("Gana / Pierde / Queda igual", "Veredicto de cada operación: verde si deja ganancia, rojo si deja "
                                     "pérdida y ámbar si queda prácticamente en el punto de equilibrio."),
+    ("Mi cuenta y movimientos (pestaña 7)", "Lee su cuenta de Binance con una clave de SOLO LECTURA "
+                                            "(guárdela con herramientas/guardar_credenciales.py) y guarda en "
+                                            "este equipo cada entrada y salida con su comisión: depósitos, "
+                                            "retiros, P2P, Spot, Convert, Pay y transferencias."),
+    ("Monto bruto / neto", "Bruto: el monto de la operación según Binance. Neto: lo que realmente cambió su "
+                           "saldo; en una entrada es bruto − comisión y en una salida bruto + comisión."),
     ("✓ Verificado / ⚠ Estimado", "Indica qué tan confiable es cada dato según el informe de "
                                   "investigación. Los marcados con ⚠ conviene revisarlos en su banco o "
                                   "plataforma."),

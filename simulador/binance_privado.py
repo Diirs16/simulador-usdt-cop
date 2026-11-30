@@ -5,7 +5,11 @@
 * Antes de cualquier consulta se verifican los permisos de la clave con
   ``GET /sapi/v1/account/apiRestrictions``. Si la clave puede retirar, operar (spot, margen,
   futuros, opciones) o transferir, **se rechaza** (:class:`ErrorPermisosPeligrosos`) y no se usa.
-* Consulta de ejemplo: saldo de USDT con ``GET /api/v3/account``.
+* Consultas: saldos Spot (``GET /api/v3/account``) y de Fondos
+  (``POST /sapi/v1/asset/get-funding-asset``, el único POST y es de lectura) y los historiales que
+  usa :mod:`simulador.movimientos` (depósitos, retiros, P2P, Spot, Convert, Pay, transferencias).
+* **Lista blanca de rutas:** solo se firman peticiones a las rutas de :data:`RUTAS_GET_LECTURA` y
+  :data:`RUTAS_POST_LECTURA`; cualquier otra se rechaza antes de firmar (``ValueError``).
 * Todos los errores (red, timeout, HTTP, JSON, códigos de Binance) se traducen a
   :class:`simulador.api.ErrorConsulta` con mensajes sanitizados y sin encadenar la excepción
   original. La firma, la query firmada y la clave nunca se registran ni se incluyen en mensajes.
@@ -33,6 +37,20 @@ URL_BASE = "https://api.binance.com"
 RUTA_RESTRICCIONES = "/sapi/v1/account/apiRestrictions"
 RUTA_CUENTA = "/api/v3/account"
 RUTA_HORA = "/api/v3/time"
+RUTA_FONDOS = "/sapi/v1/asset/get-funding-asset"
+RUTA_DEPOSITOS = "/sapi/v1/capital/deposit/hisrec"
+RUTA_RETIROS = "/sapi/v1/capital/withdraw/history"
+RUTA_P2P = "/sapi/v1/c2c/orderMatch/listUserOrderHistory"
+RUTA_MIS_TRADES = "/api/v3/myTrades"
+RUTA_CONVERT = "/sapi/v1/convert/tradeFlow"
+RUTA_PAY = "/sapi/v1/pay/transactions"
+RUTA_TRANSFERENCIAS = "/sapi/v1/asset/transfer"
+#: Únicas rutas que este cliente firma con GET. Todas son de consulta (no mueven fondos).
+RUTAS_GET_LECTURA = frozenset({RUTA_RESTRICCIONES, RUTA_CUENTA, RUTA_DEPOSITOS, RUTA_RETIROS,
+                               RUTA_P2P, RUTA_MIS_TRADES, RUTA_CONVERT, RUTA_PAY,
+                               RUTA_TRANSFERENCIAS})
+#: ``get-funding-asset`` es POST en Binance pero solo lee saldos de la billetera de Fondos.
+RUTAS_POST_LECTURA = frozenset({RUTA_FONDOS})
 #: Binance rechaza con este código si el reloj del equipo va >1 s adelantado o fuera de recvWindow.
 CODIGO_DESFASE_HORA = -1021
 RECV_WINDOW_MS = 5000
@@ -69,20 +87,24 @@ def firmar(secret: str, query: str) -> str:
     return hmac.new(secret.encode("utf-8"), query.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def transporte_urllib(url: str, cabeceras: dict, timeout: float) -> bytes:
-    """GET real. Traduce todo a :class:`ErrorConsulta` sanitizado (sin URL ni cabeceras)."""
-    req = urllib.request.Request(url, headers=cabeceras, method="GET")
+def transporte_urllib(url: str, cabeceras: dict, timeout: float, metodo: str = "GET") -> bytes:
+    """GET (o POST de lectura) real. Traduce todo a :class:`ErrorConsulta` sanitizado."""
+    if metodo not in ("GET", "POST"):
+        raise ValueError("método no permitido")
+    req = urllib.request.Request(url, headers=cabeceras, method=metodo,
+                                 data=b"" if metodo == "POST" else None)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.read()
     except urllib.error.HTTPError as e:
         try:
             cuerpo = e.read()
+            espera = e.headers.get("Retry-After") if e.headers is not None else None
         except Exception:
-            cuerpo = b""
+            cuerpo, espera = b"", None
         finally:
             e.close()
-        raise ErrorConsulta(_mensaje_http(e.code, cuerpo)) from None
+        raise ErrorConsulta(_mensaje_http(e.code, cuerpo, espera)) from None
     except urllib.error.URLError as e:
         if isinstance(e.reason, (socket.timeout, TimeoutError)):
             raise ErrorConsulta(f"Tiempo de espera agotado ({timeout:.0f} s)") from None
@@ -93,7 +115,7 @@ def transporte_urllib(url: str, cabeceras: dict, timeout: float) -> bytes:
         raise ErrorConsulta(cr.sanitizar(f"Error de red: {e.__class__.__name__}")) from None
 
 
-def _mensaje_http(codigo: int, cuerpo: bytes) -> str:
+def _mensaje_http(codigo: int, cuerpo: bytes, espera=None) -> str:
     detalle = ""
     try:
         d = json.loads(cuerpo.decode("utf-8"))
@@ -104,7 +126,10 @@ def _mensaje_http(codigo: int, cuerpo: bytes) -> str:
     if codigo == 401:
         base = "HTTP 401: Binance rechazó la clave (inválida, revocada o sin permiso de lectura)."
     elif codigo in (418, 429):
-        base = f"HTTP {codigo}: límite de consultas excedido; espere unos minutos."
+        segundos = str(espera).strip() if espera is not None else ""
+        cuanto = f"espere {segundos} s" if segundos.isdigit() else "espere unos minutos"
+        base = (f"HTTP {codigo}: límite de consultas excedido"
+                f"{' (IP bloqueada temporalmente)' if codigo == 418 else ''}; {cuanto}.")
     elif codigo == 403:
         base = "HTTP 403: acceso bloqueado (restricción de IP, regional o anti-bot)."
     elif codigo == 400:
@@ -202,8 +227,17 @@ class ClienteBinanceSoloLectura:
         return self.desfase_ms
 
     def _get_firmado(self, ruta: str, params: dict | None = None):
+        return self._firmado("GET", ruta, params)
+
+    def _post_firmado(self, ruta: str, params: dict | None = None):
+        return self._firmado("POST", ruta, params)
+
+    def _firmado(self, metodo: str, ruta: str, params: dict | None):
+        permitidas = {"GET": RUTAS_GET_LECTURA, "POST": RUTAS_POST_LECTURA}.get(metodo, frozenset())
+        if ruta not in permitidas:  # nunca se firma nada fuera de la lista blanca de lectura
+            raise ValueError(f"Ruta no permitida para {metodo}: {ruta}")
         try:
-            return self._get_firmado_una_vez(ruta, params)
+            return self._firmado_una_vez(metodo, ruta, params)
         except ErrorConsulta as e:
             if f"code={CODIGO_DESFASE_HORA}" not in str(e) or isinstance(e, ErrorPermisosPeligrosos):
                 raise
@@ -213,9 +247,9 @@ class ClienteBinanceSoloLectura:
             self.sincronizar_hora()
         except ErrorConsulta:
             raise original from None  # el error de hora original es más útil para el usuario
-        return self._get_firmado_una_vez(ruta, params)
+        return self._firmado_una_vez(metodo, ruta, params)
 
-    def _get_firmado_una_vez(self, ruta: str, params: dict | None = None):
+    def _firmado_una_vez(self, metodo: str, ruta: str, params: dict | None = None):
         p = dict(params or {})
         p["recvWindow"] = self.recv_window_ms
         p["timestamp"] = int(self._reloj() * 1000) + self.desfase_ms
@@ -224,7 +258,10 @@ class ClienteBinanceSoloLectura:
         cabeceras = {"X-MBX-APIKEY": self._cred.api_key, "Accept": "application/json",
                      "User-Agent": "SimuladorUSDT-educativo/1.0"}
         try:
-            cuerpo = self._transporte(url, cabeceras, self.timeout)
+            if metodo == "GET":
+                cuerpo = self._transporte(url, cabeceras, self.timeout)
+            else:
+                cuerpo = self._transporte(url, cabeceras, self.timeout, metodo=metodo)
         except ErrorConsulta as e:
             raise type(e)(cr.sanitizar(str(e), self._cred.api_key, self._cred.api_secret)) from None
         except Exception as e:  # transporte inesperado: no se arrastra la excepción original
@@ -261,6 +298,138 @@ class ClienteBinanceSoloLectura:
                 except (TypeError, ValueError):
                     raise ErrorConsulta(f"Saldo de {activo} no numérico.") from None
         return SaldoActivo(activo, 0.0, 0.0)
+
+    # ------------------------------------------------- consultas para «Mi cuenta y movimientos»
+    # Todas devuelven los registros crudos (dicts) de Binance; la normalización está en
+    # :mod:`simulador.movimientos`. Verifican antes que la clave sea de solo lectura.
+    def _exigir_lectura(self):
+        if self.permisos is None or not self.permisos.solo_lectura:
+            self.verificar_permisos()
+
+    def saldos_spot(self) -> list[dict]:
+        """``balances`` de la cuenta Spot con saldo (``asset``, ``free``, ``locked``)."""
+        self._exigir_lectura()
+        d = self._get_firmado(RUTA_CUENTA, {"omitZeroBalances": "true"})
+        if not isinstance(d, dict) or not isinstance(d.get("balances"), list):
+            raise ErrorConsulta("Respuesta de cuenta sin lista 'balances'.")
+        return _lista(d["balances"], "saldos Spot")
+
+    def saldos_fondos(self) -> list[dict]:
+        """Saldos de la billetera de Fondos (donde queda el USDT de P2P y Pay)."""
+        self._exigir_lectura()
+        return _lista(self._post_firmado(RUTA_FONDOS), "saldos de Fondos")
+
+    def depositos(self, inicio_ms: int, fin_ms: int) -> list[dict]:
+        """Depósitos cripto en ``[inicio, fin]`` (ventana < 90 días), todas las páginas."""
+        return self._paginar_offset(RUTA_DEPOSITOS, inicio_ms, fin_ms, "depósitos")
+
+    def retiros(self, inicio_ms: int, fin_ms: int) -> list[dict]:
+        """Retiros cripto en ``[inicio, fin]`` (ventana < 90 días), todas las páginas."""
+        return self._paginar_offset(RUTA_RETIROS, inicio_ms, fin_ms, "retiros")
+
+    def _paginar_offset(self, ruta, inicio_ms, fin_ms, nombre, limite=1000, max_paginas=50):
+        self._exigir_lectura()
+        filas: list[dict] = []
+        for pagina in range(max_paginas):
+            d = self._get_firmado(ruta, {"startTime": int(inicio_ms), "endTime": int(fin_ms),
+                                         "limit": limite, "offset": pagina * limite})
+            lote = _lista(d, nombre)
+            filas += lote
+            if len(lote) < limite:
+                break
+        return filas
+
+    def p2p(self, tipo: str, inicio_ms: int, fin_ms: int, filas_pagina: int = 100,
+            max_paginas: int = 100) -> list[dict]:
+        """Órdenes P2P (``tipo`` BUY o SELL) en ``[inicio, fin]`` (ventana ≤ 30 días)."""
+        if tipo not in ("BUY", "SELL"):
+            raise ValueError("tipo debe ser BUY o SELL")
+        self._exigir_lectura()
+        filas: list[dict] = []
+        for pagina in range(1, max_paginas + 1):
+            d = self._get_firmado(RUTA_P2P, {"tradeType": tipo, "startTimestamp": int(inicio_ms),
+                                             "endTimestamp": int(fin_ms), "page": pagina,
+                                             "rows": filas_pagina})
+            if not isinstance(d, dict) or d.get("success") is False:
+                raise ErrorConsulta("Respuesta P2P con error o formato inesperado.")
+            lote = _lista(d.get("data"), "órdenes P2P")
+            filas += lote
+            total = d.get("total")
+            if len(lote) < filas_pagina or (isinstance(total, int) and len(filas) >= total):
+                break
+        return filas
+
+    def mis_trades(self, simbolo: str, desde_id: int = 0, limite: int = 1000) -> list[dict]:
+        """Operaciones Spot de ``simbolo`` desde el id ``desde_id`` (paginación por ``fromId``)."""
+        if not simbolo.isalnum():
+            raise ValueError("símbolo inválido")
+        self._exigir_lectura()
+        return _lista(self._get_firmado(RUTA_MIS_TRADES, {"symbol": simbolo, "fromId": int(desde_id),
+                                                           "limit": limite}), "operaciones Spot")
+
+    def convert(self, inicio_ms: int, fin_ms: int, limite: int = 1000, max_paginas: int = 20) -> list[dict]:
+        """Conversiones (Convert) en ``[inicio, fin]`` (ventana ≤ 30 días)."""
+        self._exigir_lectura()
+        filas: list[dict] = []
+        desde = int(inicio_ms)
+        for _ in range(max_paginas):
+            d = self._get_firmado(RUTA_CONVERT, {"startTime": desde, "endTime": int(fin_ms),
+                                                 "limit": limite})
+            if not isinstance(d, dict):
+                raise ErrorConsulta("Respuesta de Convert con formato inesperado.")
+            lote = _lista(d.get("list"), "conversiones")
+            filas += lote
+            tiempos = [x["createTime"] for x in lote if isinstance(x.get("createTime"), int)]
+            if not d.get("moreData") or not tiempos or max(tiempos) + 1 <= desde:
+                break
+            desde = max(tiempos) + 1
+        return filas
+
+    def pay(self, inicio_ms: int, fin_ms: int, limite: int = 100, _profundidad: int = 0) -> list[dict]:
+        """Transacciones de Binance Pay en ``[inicio, fin]``.
+
+        La API no pagina: si llega el máximo (``limite``) la ventana se parte en dos y se consulta
+        cada mitad (los duplicados se descartan al guardar por su id)."""
+        self._exigir_lectura()
+        d = self._get_firmado(RUTA_PAY, {"startTime": int(inicio_ms), "endTime": int(fin_ms),
+                                         "limit": limite})
+        if not isinstance(d, dict) or d.get("success") is False:
+            raise ErrorConsulta("Respuesta de Binance Pay con error o formato inesperado.")
+        lote = _lista(d.get("data"), "transacciones Pay")
+        if len(lote) < limite or _profundidad >= 12 or fin_ms - inicio_ms < 2:
+            return lote
+        medio = (int(inicio_ms) + int(fin_ms)) // 2
+        return (self.pay(inicio_ms, medio, limite, _profundidad + 1)
+                + self.pay(medio + 1, fin_ms, limite, _profundidad + 1))
+
+    def transferencias(self, tipo: str, inicio_ms: int, fin_ms: int, tamano: int = 100,
+                       max_paginas: int = 100) -> list[dict]:
+        """Transferencias internas de un ``tipo`` (``MAIN_FUNDING``, ``FUNDING_MAIN``...)."""
+        if not tipo.replace("_", "").isalpha():
+            raise ValueError("tipo de transferencia inválido")
+        self._exigir_lectura()
+        filas: list[dict] = []
+        for pagina in range(1, max_paginas + 1):
+            d = self._get_firmado(RUTA_TRANSFERENCIAS, {"type": tipo, "startTime": int(inicio_ms),
+                                                        "endTime": int(fin_ms), "current": pagina,
+                                                        "size": tamano})
+            if not isinstance(d, dict):
+                raise ErrorConsulta("Respuesta de transferencias con formato inesperado.")
+            lote = _lista(d.get("rows"), "transferencias")
+            filas += lote
+            total = d.get("total")
+            if len(lote) < tamano or (isinstance(total, int) and len(filas) >= total):
+                break
+        return filas
+
+
+def _lista(valor, nombre: str) -> list[dict]:
+    """Valida que la respuesta sea una lista de objetos (``None`` = lista vacía)."""
+    if valor is None:
+        return []
+    if not isinstance(valor, list) or not all(isinstance(x, dict) for x in valor):
+        raise ErrorConsulta(f"Respuesta de {nombre} con formato inesperado.")
+    return valor
 
 
 @dataclass(frozen=True)
