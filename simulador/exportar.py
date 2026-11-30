@@ -6,8 +6,10 @@ import csv
 from dataclasses import fields
 from datetime import datetime
 
-from .motor import (PARAM_INFO, ESTADOS_CON_ADVERTENCIA, Parametros, Resumen,
-                   ResultadoOperacion, fmt_cop, fmt_num, fmt_pct, generar_conclusiones)
+from .motor import (COSTO_COMISION_COMPRA, COSTO_COMISION_VENTA, COSTO_FIJOS, COSTO_GMF_COMPRA,
+                    COSTO_GMF_RETIRO, COSTO_RED, COSTO_SLIPPAGE_COMPRA, COSTO_SLIPPAGE_VENTA,
+                    ESTADOS_CON_ADVERTENCIA, PARAM_INFO, Parametros, Resumen, ResultadoOperacion,
+                    fmt_cop, fmt_num, fmt_pct, generar_conclusiones)
 
 _COLUMNAS = [
     ("operacion", lambda r: r.indice),
@@ -57,9 +59,9 @@ def exportar_csv(ruta: str, resultados: list[ResultadoOperacion], resumen: Resum
         tot = ["TOTAL", "", "", "", "", _celda(resumen.capital_total), ""]
         tot += [""]  # costo bruto
         c = resumen.costos_totales
-        tot += [_celda(c["Comisión compra"]), _celda(c["4x1000 entrada"]), _celda(c["Red USDT"]),
-                _celda(c["Slippage compra"]), _celda(c["Slippage venta"]), "",
-                _celda(c["Comisión venta"]), _celda(c["4x1000 salida"]), _celda(c["Fijos COP"]),
+        tot += [_celda(c[COSTO_COMISION_COMPRA]), _celda(c[COSTO_GMF_COMPRA]), _celda(c[COSTO_RED]),
+                _celda(c[COSTO_SLIPPAGE_COMPRA]), _celda(c[COSTO_SLIPPAGE_VENTA]), "",
+                _celda(c[COSTO_COMISION_VENTA]), _celda(c[COSTO_GMF_RETIRO]), _celda(c[COSTO_FIJOS]),
                 _celda(sum(c.values())), _celda(resumen.neto_total),
                 _celda(resumen.neto_pct_total * 100)]
         tot += [""] * (len(_COLUMNAS) - len(tot))

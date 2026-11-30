@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from .. import api, motor
 from ..motor import Parametros, fmt_num
-from .comun import AMBAR
+from .comun import AMBAR, ROJO, VERDE
 from .textos import CUENTA_MANUAL, PERFIL_DAVI, PRESETS
 
 
@@ -165,8 +165,61 @@ class SmokeMixin:
         assert self.analizar()
         return "menos de 10 operaciones: 5 filas ok, fila incompleta y tabla vacía avisan"
 
+    def _smoke_red_y_cupo(self) -> str:
+        """Checkbox de red, banner de cupo exento agotado, color del cupo y botones de mes."""
+        self.restablecer_parametros()
+        self.cargar_ejemplo()
+        assert self.analizar()
+        neto_interno = self.resumen.neto_total
+        assert self.resumen.costos_totales[motor.COSTO_RED] == 0
+        assert "no se cobra" in self.var_red_ops.get() and "interna" in self.var_red_info.get()
+        assert self._entradas_param["fijo_red_usdt"].instate(["disabled"]), "el costo de red no se ve gris"
+        # Banner del cupo exento (el ejemplo lo agota en la operación #5).
+        assert self.resumen.cupo_agotado_en == 5
+        aviso = self.var_aviso_cupo.get()
+        assert "operación #5" in aviso and "Para no perder" in aviso, aviso
+        assert self.lbl_aviso_cupo_res.cget("text") == aviso and self.lbl_aviso_cupo_res.winfo_manager()
+        assert aviso.lstrip("⚠ ") in self.txt_conclusiones.get("1.0", "end").replace("\n", " ")
+        texto = self.txt.get("1.0", "end")
+        assert "Cupo exento usado" in texto and "Subida mínima con el cupo agotado" in texto
+        assert "Dinero que entra (no paga 4x1000)" in texto
+        assert "Margen mínimo si el cupo se agota" in self.fila_kpi_res.tarjetas["cupo"].lbl_detalle.cget("text")
+        # Red por blockchain: cambia el resultado.
+        self.vars_param["usa_red_usdt"].set(True)
+        assert "1 USDT por operación" in self.var_red_ops.get()
+        assert self._entradas_param["fijo_red_usdt"].instate(["!disabled"])
+        assert self.analizar() and self.resumen.neto_total < neto_interno
+        assert self.resumen.costos_totales[motor.COSTO_RED] > 0
+        self.vars_param["usa_red_usdt"].set(False)
+        assert self.analizar() and abs(self.resumen.neto_total - neto_interno) < 1e-6
+        # Color y margen de la línea de cupo.
+        acum = self.vars_param["gmf_acumulado_mes_cop"]
+        for valor, color in (("0", VERDE), ("15.000.000", AMBAR), ("18.330.900", ROJO)):
+            acum.set(valor)
+            assert str(self.lbl_tope.cget("foreground")) == color, (valor, self.lbl_tope.cget("foreground"))
+        assert "Si el cupo se agota" in self.var_tope_margen.get() and "«Compro a»" in self.var_tope_margen.get()
+        acum.set("0")
+        # Botones de mes.
+        assert self.analizar()
+        final = self.resumen.acumulado_final
+        assert self.seguir_mes()
+        assert abs(self.leer_parametros().gmf_acumulado_mes_cop - round(final, 2)) < 1e-6
+        assert self.leer_parametros().retiros_hechos_mes == self.N_OPERACIONES
+        assert not self.seguir_mes(), "«Seguir el mes» sumó dos veces la misma simulación"
+        assert self.analizar() and self.resumen.cupo_agotado_en == 0
+        assert "ya estaba agotado al iniciar" in self.var_aviso_cupo.get()
+        self.empezar_mes_nuevo()
+        p = self.leer_parametros()
+        assert (p.gmf_acumulado_mes_cop, p.retiros_hechos_mes, p.movimientos_acumulado_mes_cop) == (0, 0, 0)
+        assert self.analizar() and self.resumen.cupo_agotado_en == 5
+        return (f"red interna/blockchain ok (neto {fmt_num(neto_interno, 0)} COP sin red), banner de cupo "
+                "agotado en #5 ok, colores del cupo ok, «Seguir el mes» / «Empezar mes nuevo» ok")
+
     def _smoke_maker(self) -> str:
-        """Pestaña maker en COP: cálculo en vivo, plataforma + 4x1000, tarjetas y datos incompletos."""
+        """Pestaña maker en COP: cálculo en vivo, plataforma + 4x1000, cupo enlazado, red y datos incompletos."""
+        self.restablecer_parametros()
+        self.var_mk_enlazar.set(False)          # 4x1000 propio de la pestaña, cupo agotado
+        assert self.ent_mk_gmf.instate(["!readonly"])
         self.var_mk_capital.set("200")
         self.var_mk_venta.set("3.500")
         self.var_mk_compra.set("3.200")
@@ -178,15 +231,40 @@ class SmokeMixin:
         assert self.mk_celdas[2].cget("text") == "700.000 COP"
         assert self.mk_celdas[3].cget("text") == "2.789 COP", self.mk_celdas[3].cget("text")
         assert "USDT" in self.mk_celdas[8].cget("text") and self.tj_mk["ganancia"].valor.startswith("+")
+        flujo = self.var_mk_flujo.get()
+        assert "no paga 4x1000" in flujo and "697.211 COP al vendedor + 2.789 COP" in flujo, flujo
+        assert self.tj_mk["dif_min"].valor.startswith("$ "), self.tj_mk["dif_min"].valor
         assert self.calcular_maker()
         self.var_mk_compra.set("")
         assert self.mk_resultado is None and self.mk_celdas[8].cget("text") == "—"
         self.var_mk_compra.set("3.200")
-        self.var_mk_gmf.set("0")
+
+        # Enlazado a «Mi configuración»: el cupo exento y lo ya movido cambian el 4x1000.
+        self.var_mk_enlazar.set(True)
+        assert self.ent_mk_gmf.instate(["readonly"])
+        assert self.mk_resultado.gmf_cop == 0.0, "con el cupo completo la recompra no paga 4x1000"
+        self.vars_param["gmf_acumulado_mes_cop"].set("18.330.900")
+        assert abs(self.mk_resultado.gmf_cop - (700_000 - 700_000 / 1.004)) < 1e-6
+        self.vars_param["gmf_acumulado_mes_cop"].set("18.030.900")   # quedan 300.000
+        r = self.mk_resultado
+        assert abs(r.cupo_restante_cop - 300_000) < 1e-6 and abs(r.cupo_consumido - 300_000) < 1e-6
+        assert 0 < r.gmf_cop < 700_000 - 700_000 / 1.004
+        self.vars_param["gmf_tasa_pct"].set("0,8")
+        assert self.mk_resultado.gmf_pct == 0.8 and self.var_mk_gmf.get() == "0,8"
         self.vars_param["gmf_tasa_pct"].set("0,4")
-        self._maker_usar_gmf()
-        assert self.mk_resultado is not None and self.mk_resultado.gmf_pct == 0.4
-        return f"maker COP: 200 USDT, ganancia {fmt_num(r.ganancia_neta, 2)} USDT con plataforma + 4x1000 ok"
+        # Red por blockchain (la misma variable de «Mi configuración»).
+        antes = self.mk_resultado.capital_final
+        self.vars_param["usa_red_usdt"].set(True)
+        assert abs(self.mk_resultado.capital_final - (antes - 1.0)) < 1e-9 and self.mk_resultado.red_usdt == 1.0
+        self.vars_param["usa_red_usdt"].set(False)
+        self.vars_param["comision_compra_pct"].set("0,1")
+        self._maker_usar_comision()
+        assert self.mk_resultado.comision_pct == 0.1
+        self.restablecer_parametros()
+        self.var_mk_comision.set("0,4")
+        assert self.mk_resultado.gmf_cop == 0.0
+        return (f"maker COP: 200 USDT, ganancia {fmt_num(r.ganancia_neta, 2)} USDT con cupo parcial; enlace con "
+                "«Mi configuración» (cupo, 4x1000, red) en vivo ok")
 
     def ejecutar_smoke(self) -> list[str]:
         """Recorre la app de punta a punta sin red ni diálogos. Lanza si algo falla."""
@@ -230,6 +308,7 @@ class SmokeMixin:
         assert len(self.tree_detalle.get_children()) >= 20
         informe.append(f"resultados: {res.n_gana} ganan / {res.n_equilibrio} igual / {res.n_pierde} pierden, "
                        f"neto {fmt_num(res.neto_total, 0)} COP, detalle por operación ok")
+        informe.append(self._smoke_red_y_cupo())
 
         # Configuración en una o dos columnas según el ancho.
         self.nb.select(self.tab_parametros)

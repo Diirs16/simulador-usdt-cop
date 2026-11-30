@@ -6,8 +6,8 @@ from tkinter import filedialog, messagebox, ttk
 
 from .. import exportar, motor
 from ..motor import fmt_cop, fmt_num, fmt_pct
-from .comun import (AMBAR, COLOR_VEREDICTO, ROJO, TEXTO, TEXTO_VEREDICTO, VERDE, Tarjeta,
-                    escribir, texto_lectura)
+from .comun import (COLOR_VEREDICTO, ROJO, TEXTO, TEXTO_VEREDICTO, VERDE, Tarjeta, escribir,
+                    texto_lectura)
 from .textos import AVISO_EDUCATIVO, AVISO_P2P
 
 
@@ -24,8 +24,10 @@ class ResultadosMixin:
                                                      "después de todos los costos."),
             "conteo": Tarjeta(fila, "Operaciones", "Cuántas ganan, cuántas quedan igual y cuántas pierden."),
             "costo": Tarjeta(fila, "Lo que más le cobra", "El costo que más dinero le quitó en total."),
-            "cupo": Tarjeta(fila, "Cupo libre de 4x1000 usado", "Cuánto del cupo mensual sin 4x1000 "
-                                                                 "consumieron estas operaciones."),
+            "cupo": Tarjeta(fila, "Cupo exento de 4x1000 usado", "Cuánto del cupo mensual exento de 4x1000 "
+                                                                  "queda usado tras estas operaciones (solo "
+                                                                  "los débitos lo consumen) y el margen "
+                                                                  "mínimo si el cupo se agota."),
         }
         for c, tj in enumerate(tarjetas.values()):
             tj.grid(row=0, column=c, sticky="nsew", padx=(0 if c == 0 else 8, 0))
@@ -46,10 +48,14 @@ class ResultadosMixin:
                                      f"de {fmt_cop(total_costos)} en costos)" if total_costos else "sin costos")
         tope = p.tope_exento_cop
         usado = min(res.acumulado_final, tope) if tope else 0
+        agotado = bool(motor.aviso_cupo_gmf(res, p))
+        margen = (f"Margen mínimo si el cupo se agota: {fmt_pct(res.margen_min_sin_cupo_pct_prom, 2)} "
+                  f"(≈ {fmt_cop(res.spread_min_sin_cupo_prom, 2)}/USDT)")
         tarjetas["cupo"].poner(f"{fmt_num(100 * usado / tope, 0)} %" if tope else "Sin cupo",
                                f"{fmt_cop(usado)} de {fmt_cop(tope)}" +
-                               (f"; se agotó en la operación #{res.cupo_agotado_en}" if res.cupo_agotado_en else ""),
-                               AMBAR if res.cupo_agotado_en else TEXTO)
+                               (f"; se agotó en la operación #{res.cupo_agotado_en}" if res.cupo_agotado_en else "")
+                               + f"\n{margen}",
+                               ROJO if agotado else TEXTO)
 
     def _tab_resultados(self):
         tab = ttk.Frame(self.nb, padding=(14, 12))
@@ -68,6 +74,8 @@ class ResultadosMixin:
         self.fila_kpi_res = self._tarjetas_resumen(tab)
         self.fila_kpi_res.pack(fill="x", pady=(6, 8))
         self.lbl_aviso_tope_res = ttk.Label(tab, style="Aviso.TLabel", text="", wraplength=1150, justify="left")
+        self.lbl_aviso_cupo_res = ttk.Label(tab, style="Aviso.TLabel", text="", wraplength=1150, justify="left",
+                                            foreground=ROJO)
 
         panel = ttk.PanedWindow(tab, orient="vertical")
         panel.pack(fill="both", expand=True)
@@ -121,6 +129,12 @@ class ResultadosMixin:
         self.var_n_adv.configure(text=f"⚠ {n_adv} datos de la configuración son estimados o sin verificar: "
                                       "tome los resultados como orientativos.")
         self._llenar_tarjetas(self.fila_kpi_res.tarjetas)
+        aviso_cupo = motor.aviso_cupo_gmf(res, p)
+        self.lbl_aviso_cupo_res.configure(text=aviso_cupo)
+        if aviso_cupo:
+            self.lbl_aviso_cupo_res.pack(fill="x", pady=(0, 8), before=self._panel_resultados)
+        else:
+            self.lbl_aviso_cupo_res.pack_forget()
         aviso = motor.aviso_tope_movimientos(res)
         self.lbl_aviso_tope_res.configure(text=aviso)
         if aviso:
@@ -140,10 +154,14 @@ class ResultadosMixin:
         self._mostrar_detalle(res.mejor)
 
         partes = []
-        if aviso:
-            partes.append((aviso + "\n", ("adv",)))
+        for a in (aviso_cupo, aviso):
+            if a:
+                partes.append((a + "\n", ("adv",)))
+        ya_mostrados = {a.lstrip("⚠ ") for a in (aviso_cupo, aviso) if a}
         for linea in motor.generar_conclusiones(rs, res, p).splitlines():
-            partes.append(("• " + linea.lstrip("- ") + "\n", ("vineta",)))
+            linea = linea.lstrip("- ")
+            if linea not in ya_mostrados:  # los avisos ya van arriba, destacados
+                partes.append(("• " + linea + "\n", ("vineta",)))
         escribir(self.txt_conclusiones, partes)
         self._escribir_informe()
 
@@ -174,9 +192,9 @@ class ResultadosMixin:
             w(f"  {k}\t", "concepto")
             w(v + "\n", "valor", *tags)
 
-        aviso = motor.aviso_tope_movimientos(res)
-        if aviso:
-            w(aviso + "\n", "adv")
+        for aviso in (motor.aviso_cupo_gmf(res, p), motor.aviso_tope_movimientos(res)):
+            if aviso:
+                w(aviso + "\n", "adv")
         w("Conclusiones automáticas\n", "h1")
         w(motor.generar_conclusiones(rs, res, p) + "\n")
         w("Totales\n", "h1")
@@ -194,7 +212,11 @@ class ResultadosMixin:
         par("Subida mínima necesaria (mín. / prom. / máx.)",
             f"{fmt_num(res.spread_min_min, 2)} / {fmt_num(res.spread_min_prom, 2)} / "
             f"{fmt_num(res.spread_min_max, 2)} COP")
-        par("Cupo libre de 4x1000 usado al final", f"{fmt_cop(res.acumulado_final)} de {fmt_cop(p.tope_exento_cop)}")
+        par("Cupo exento usado", f"{fmt_cop(min(res.acumulado_final, p.tope_exento_cop))} de "
+                                 f"{fmt_cop(p.tope_exento_cop)} (débitos del mes: {fmt_cop(res.acumulado_final)})")
+        par("Subida mínima con el cupo agotado (% y COP)",
+            f"{fmt_pct(res.margen_min_sin_cupo_pct_prom, 2)} · {fmt_num(res.spread_min_sin_cupo_prom, 2)} COP "
+            f"por USDT (máx. {fmt_num(res.spread_min_sin_cupo_max, 2)})")
         w("Costos por concepto (todas las operaciones)\n", "h1")
         for k, v in sorted(res.costos_totales.items(), key=lambda kv: kv[1], reverse=True):
             par(k, f"{fmt_cop(v)}  ({fmt_num(100 * v / total_costos if total_costos else 0.0, 1)} %)")

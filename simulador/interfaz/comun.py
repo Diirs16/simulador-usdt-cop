@@ -215,7 +215,7 @@ class Tarjeta(ttk.Frame):
         if ayuda:
             icono_ayuda(cab, ayuda).pack(side="right")
         self.lbl_valor = tk.Label(self, text="-", font=(FUENTE, 17, "bold"), background=BLANCO,
-                                  foreground=TEXTO, anchor="w")
+                                  foreground=TEXTO, anchor="w", justify="left", wraplength=250)
         self.lbl_valor.pack(fill="x", pady=(2, 0))
         self.lbl_detalle = ttk.Label(self, text="", style="TarjetaNota.TLabel", wraplength=240,
                                      justify="left")

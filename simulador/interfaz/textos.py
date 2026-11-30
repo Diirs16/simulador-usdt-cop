@@ -17,16 +17,17 @@ AVISO_P2P = ("Los precios de referencia (Binance spot, TRM, CoinGecko) NO son el
 
 #: Nombre amigable de cada parámetro (si falta, se usa la etiqueta del informe).
 ETIQUETAS = {
-    "comision_compra_pct": "Comisión al comprar",
-    "comision_venta_pct": "Comisión al vender",
+    "comision_compra_pct": "Comisión de la plataforma al comprar",
+    "comision_venta_pct": "Comisión de la plataforma al vender",
     "fijo_compra_cop": "Costo fijo por cada compra",
     "fijo_venta_cop": "Costo fijo por cada venta",
-    "fijo_red_usdt": "Costo de red al mover USDT",
+    "usa_red_usdt": "Mover USDT por la blockchain",
+    "fijo_red_usdt": "Costo de red (USDT)",
     "gmf_tasa_pct": "Tarifa del 4x1000",
-    "gmf_entrada_activo": "Cobrar 4x1000 al pagar la compra",
-    "gmf_salida_activo": "Cobrar 4x1000 al retirar lo vendido",
+    "gmf_entrada_activo": "4x1000 al pagar la compra",
+    "gmf_salida_activo": "4x1000 al retirar lo vendido",
     "uvt": "Valor de la UVT (2026)",
-    "gmf_exento_uvt": "Cupo mensual libre de 4x1000",
+    "gmf_exento_uvt": "Cupo mensual exento de 4x1000",
     "gmf_acumulado_mes_cop": "Dinero que ya salió este mes",
     "slippage_compra_cop": "Sobrecosto real al comprar",
     "slippage_venta_cop": "Descuento real al vender",
@@ -42,24 +43,31 @@ ETIQUETAS = {
 
 #: Explicación corta de cada parámetro (se muestra en el «?»).
 AYUDAS = {
-    "comision_compra_pct": "Porcentaje que cobra la plataforma cuando usted compra USDT. "
+    "comision_compra_pct": "Comisión de la plataforma cuando usted compra USDT. "
                            "En Binance P2P suele ser 0 %; en el mercado spot es 0,1 %.",
-    "comision_venta_pct": "Porcentaje que cobra la plataforma cuando usted vende USDT.",
+    "comision_venta_pct": "Comisión de la plataforma cuando usted vende USDT.",
     "fijo_compra_cop": "Pesos fijos que paga en cada compra, por ejemplo una transferencia entre bancos. "
                        "Bre-B, Transfiya y Nequi suelen ser gratis.",
     "fijo_venta_cop": "Pesos fijos que paga en cada venta (recibir el dinero suele ser gratis).",
-    "fijo_red_usdt": "USDT que se pierden si mueve las monedas entre billeteras o plataformas (red TRC20 "
-                     "≈ 1 USDT). Ponga 0 si todo pasa dentro de Binance.",
-    "gmf_tasa_pct": "El 4x1000 cobra 0,4 %: 4 pesos por cada 1.000 que salen de su cuenta.",
-    "gmf_entrada_activo": "Márquelo si al pagar la compra el dinero sale de su cuenta bancaria o billetera "
-                          "(lo normal). Solo se cobra sobre lo que pase del cupo libre del mes.",
-    "gmf_salida_activo": "Márquelo si, después de vender, saca el dinero hacia otra persona o cuenta. Si lo "
-                         "deja en la misma cuenta para volver a comprar, déjelo sin marcar.",
+    "usa_red_usdt": "Márquelo solo si retira o envía USDT a otra billetera o plataforma (eso cobra el "
+                    "costo de red). Si compra y vende dentro de Binance P2P es una operación interna: "
+                    "costo de red = 0.",
+    "fijo_red_usdt": "Costo de red (USDT) que se pierde al mover las monedas por la blockchain (red TRC20 "
+                     "≈ 1 USDT). Solo se cobra si marca «Mover USDT por la blockchain».",
+    "gmf_tasa_pct": "El 4x1000 cobra 0,4 %: 4 pesos por cada 1.000 que SALEN de su cuenta (débitos). "
+                    "Recibir dinero no paga.",
+    "gmf_entrada_activo": "Pagar la compra es un DÉBITO: el dinero sale de su cuenta bancaria o billetera "
+                          "hacia el vendedor (lo normal: márquelo). Solo paga 4x1000 lo que pase del cupo "
+                          "exento del mes.",
+    "gmf_salida_activo": "Recibir el pago de la venta es un crédito y NO paga 4x1000. Márquelo solo si "
+                         "después saca ese dinero hacia otra persona o cuenta: ese retiro es otro DÉBITO. "
+                         "Si lo deja en la misma cuenta para volver a comprar, déjelo sin marcar.",
     "uvt": "Unidad de Valor Tributario que fija la DIAN cada año. En 2026 vale 52.374 COP.",
-    "gmf_exento_uvt": "Cada mes, los primeros movimientos hasta este cupo no pagan 4x1000 (si la cuenta "
-                      "está marcada como exenta). 350 UVT = 18.330.900 COP; Daviplata 65 UVT.",
-    "gmf_acumulado_mes_cop": "Cuánto dinero ha salido ya de su cuenta este mes. Sirve para saber cuánto "
-                             "cupo libre de 4x1000 le queda.",
+    "gmf_exento_uvt": "Cupo exento de 4x1000: cada mes, los primeros débitos hasta este cupo no pagan "
+                      "4x1000. Cuenta de ahorros marcada como exenta: 350 UVT = 18.330.900 COP; Daviplata "
+                      "(depósito de bajo monto): 65 UVT = 3.404.310 COP; cuenta no marcada: 0.",
+    "gmf_acumulado_mes_cop": "Cuánto dinero ha salido ya de su cuenta este mes (débitos). Sirve para saber "
+                             "cuánto cupo exento de 4x1000 le queda.",
     "slippage_compra_cop": "En la vida real casi siempre compra un poco más caro de lo anunciado (el precio "
                            "cambia mientras paga). Se suma a cada precio de compra.",
     "slippage_venta_cop": "Igual que el anterior, pero al vender: casi siempre recibe un poco menos. Se resta "
@@ -85,12 +93,13 @@ GRUPOS = [
      "Lo que cobra Binance (u otra plataforma) por comprar y vender.",
      ["comision_compra_pct", "comision_venta_pct"]),
     ("4x1000 (impuesto a los movimientos)",
-     "El banco cobra 4 pesos por cada 1.000 que salen de su cuenta, salvo un cupo mensual libre.",
+     "Solo pagan 4x1000 los débitos (dinero que sale). Recibir dinero no paga. El banco cobra 4 pesos "
+     "por cada 1.000 que salen de su cuenta, salvo el cupo exento del mes.",
      ["gmf_entrada_activo", "gmf_salida_activo", "gmf_exento_uvt", "gmf_acumulado_mes_cop",
       "gmf_tasa_pct", "uvt"]),
     ("Costos fijos y de red",
      "Cobros que no dependen del monto: transferencias y traslados de USDT.",
-     ["fijo_compra_cop", "fijo_venta_cop", "fijo_red_usdt"]),
+     ["fijo_compra_cop", "fijo_venta_cop", "usa_red_usdt", "fijo_red_usdt"]),
     ("Precio real frente al anunciado",
      "Ajuste por la diferencia entre el precio que ve y el que realmente consigue (slippage).",
      ["slippage_compra_cop", "slippage_venta_cop"]),
@@ -109,7 +118,7 @@ if _sueltos:  # si el motor gana parámetros nuevos, igual aparecen en la interf
 GRUPOS = [(t, d, [c for c in campos if c in motor.PARAM_INFO]) for t, d, campos in GRUPOS]
 
 UNIDADES = {"%": "%", "COP": "COP", "USDT": "USDT", "sí/no": "", "UVT": "UVT", "n.º": "veces",
-            "COP/USDT": "COP por USDT"}
+            "COP/USDT": "COP/USDT"}
 
 #: Texto corto del estado de confianza de cada dato del informe.
 ESTADOS_CORTOS = {
@@ -135,21 +144,35 @@ def estado_corto(estado: str) -> str:
 #: Configuraciones rápidas: nombre visible -> (cambios sobre los valores por defecto, descripción).
 PRESETS: dict[str, tuple[dict, str]] = {
     "Binance P2P (valores del informe)": (
-        {}, "Compra y vende con anuncios P2P: sin comisión, 1 USDT de red, 3 COP de sobrecosto y "
-            "4x1000 solo al pagar la compra."),
+        {}, "Compra y vende con anuncios P2P dentro de Binance: sin comisión, sin costo de red (operación "
+            "interna), 3 COP de sobrecosto y 4x1000 solo al pagar la compra."),
     "Binance Spot (0,1 % por operación)": (
-        dict(comision_compra_pct=0.1, comision_venta_pct=0.1, fijo_red_usdt=0.0,
+        dict(comision_compra_pct=0.1, comision_venta_pct=0.1, usa_red_usdt=False, fijo_red_usdt=0.0,
              slippage_compra_cop=1.0, slippage_venta_cop=1.0),
         "Opera en el mercado spot de Binance: 0,1 % por lado, sin costo de red y 1 COP de sobrecosto."),
     "Peor caso: 4x1000 al entrar y al salir": (
-        dict(gmf_salida_activo=True, gmf_exento_uvt=0.0),
-        "Sin cupo libre y pagando 4x1000 al comprar y al retirar: el escenario más costoso."),
+        dict(gmf_salida_activo=True, gmf_exento_uvt=0.0, usa_red_usdt=True),
+        "Sin cupo exento, 4x1000 al pagar la compra y al retirar lo vendido, y 1 USDT de red por "
+        "mover los USDT por la blockchain: el escenario más costoso."),
     "Caso ideal: sin 4x1000 ni red": (
-        dict(gmf_entrada_activo=False, gmf_salida_activo=False, fijo_red_usdt=0.0),
+        dict(gmf_entrada_activo=False, gmf_salida_activo=False, usa_red_usdt=False, fijo_red_usdt=0.0),
         "Todo exento y sin mover USDT fuera de la plataforma: el escenario más barato."),
     motor.NOMBRE_PERFIL_DAVIVIENDA: (
         motor.perfil_davivienda(),
-        "Paga desde Daviplata (cupo libre 65 UVT, tope mensual 210,5 UVT) y usa Daviplata en P2P."),
+        "Paga desde Daviplata (cupo exento de 4x1000: 65 UVT; tope mensual 210,5 UVT) y usa Daviplata en "
+        "P2P, sin costo de red (todo dentro de Binance)."),
+}
+
+#: Ayudas «?» de la pestaña Maker (las mismas frases que usan las ayudas de «Mi configuración»).
+AYUDAS_MAKER = {
+    "gmf": "4x1000 del DÉBITO de la recompra: los pesos que paga al vendedor salen de su cuenta. "
+           "Recibir los COP de su venta es un crédito y no paga. Solo paga 0,4 % lo que pase del cupo "
+           "exento de 4x1000 que le queda (si usa los datos de «Mi configuración»).",
+    "comision": "Comisión de la plataforma (Binance) sobre los USDT recomprados: 0,4 % por defecto, "
+                "como en la tabla de referencia. Es propia de esta pestaña; cámbiela si su nivel tiene "
+                "descuento.",
+    "red": "Costo de red (USDT): se resta al final solo si mueve los USDT por la blockchain (retiro o "
+           "envío externo). Dentro de Binance P2P es 0.",
 }
 PRESET_DEFECTO = next(iter(PRESETS))
 PERFIL_DAVI = motor.NOMBRE_PERFIL_DAVIVIENDA
@@ -166,8 +189,20 @@ GLOSARIO = [
                "momento, pierde el spread."),
     ("Sobrecosto / descuento real (slippage)", "Diferencia entre el precio que ve y el que consigue de "
                                                "verdad, porque el precio cambia mientras se hace la orden."),
-    ("4x1000 (GMF)", "Impuesto de 4 pesos por cada 1.000 que salen de una cuenta. Hay un cupo mensual "
-                     "libre (350 UVT en cuentas marcadas como exentas)."),
+    ("4x1000 (GMF)", "Impuesto de 4 pesos por cada 1.000 que SALEN de una cuenta: solo grava los débitos "
+                     "(pagar la compra, retirar o transferir). Recibir dinero (el pago de una venta, un "
+                     "abono) nunca paga 4x1000. Se cobra 0,4 % sobre lo transferido que exceda el cupo "
+                     "exento que le queda."),
+    ("Cupo exento de 4x1000", "Lo que puede sacar cada mes sin pagar 4x1000: 350 UVT = 18.330.900 COP en "
+                              "una cuenta de ahorros marcada como exenta; 65 UVT = 3.404.310 COP en un "
+                              "depósito de bajo monto como Daviplata; 0 en una cuenta no marcada."),
+    ("Margen mínimo con el cupo agotado", "Cuánto debe subir el precio entre la compra y la venta para no "
+                                          "perder cuando cada débito ya paga el 4x1000 completo: ≈ 0,4 % si "
+                                          "solo paga al comprar, ≈ 0,8 % si también paga al retirar, más "
+                                          "slippage, comisiones y fijos."),
+    ("Red interna vs blockchain", "Comprar y vender dentro de Binance P2P es una operación interna: no hay "
+                                  "costo de red. Solo si retira o envía USDT a otra billetera o plataforma "
+                                  "se cobra el costo de red (≈ 1 USDT en TRC20)."),
     ("UVT", "Unidad que usa la DIAN para fijar topes. En 2026, 1 UVT = 52.374 COP."),
     ("Punto de equilibrio", "Precio mínimo al que debe vender para no perder plata después de pagar todos "
                             "los costos."),

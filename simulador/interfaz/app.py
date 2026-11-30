@@ -5,7 +5,7 @@ Uso (desde la carpeta del proyecto):
     python -m simulador --smoke    prueba automática de punta a punta (sin red) y se cierra
 
 Pestañas: Inicio, 1 · Mi configuración, 2 · Precios del mercado, 3 · Mis operaciones,
-4 · Resultados, 5 · Gráficos y Ayuda. Las fórmulas están en ``simulador/motor.py``
+4 · Resultados, 5 · Gráficos, 6 · Maker (COP) y Ayuda. Las fórmulas están en ``simulador/motor.py``
 (sección 5 de ``investigacion/investigacion_dolar.md``).
 
 Aviso: herramienta educativa. No es asesoría financiera, tributaria ni legal.
@@ -100,8 +100,11 @@ class App(InicioMixin, ConfigMixin, MercadoMixin, OperacionesMixin, ResultadosMi
         variables = list(self.vars_param.values())
         for fila in self.filas_op:
             variables += [fila.compra, fila.venta, fila.monto, fila.unidad]
+            for var in (fila.compra, fila.monto, fila.unidad):  # precio medio del margen sin cupo
+                var.trace_add("write", lambda *_a: self._actualizar_tope())
         for var in variables:
             var.trace_add("write", lambda *_a: self._marcar_pendiente(True))
+        self._actualizar_tope()
 
     def _marcar_pendiente(self, valor: bool):
         if valor == self.hay_pendiente:

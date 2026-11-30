@@ -14,9 +14,12 @@ Todas las fórmulas siguen la sección 5 de ``investigacion/investigacion_dolar.
     Pb_max = Ps*(1-cs)*(1-g_out) / ((1+cb)*(1+g_in)*(1+m))      (sin fijos)
 
 ``Pb`` y ``Ps`` son precios *efectivos*: cotización de compra + slippage de
-compra y cotización de venta - slippage de venta. El 4x1000 (GMF) se aplica
-solo sobre la parte del débito que excede el cupo exento mensual restante:
-``g_efectivo = 0,004 * max(0, monto - exento_restante) / monto``.
+compra y cotización de venta - slippage de venta. El 4x1000 (GMF) solo grava
+los DÉBITOS (dinero que sale de la cuenta); recibir dinero nunca lo paga. Sobre
+un débito de ``X`` COP transferidos a la contraparte, con un cupo exento
+restante ``r``, se cobra exactamente ``GMF = 0,004 * max(0, X - r)``; de la
+cuenta salen ``X + GMF`` y el cupo consume ``X`` (no el GMF). Ver
+:func:`debito_con_gmf` y :func:`monto_desde_debito`.
 
 Aviso: herramienta educativa. No es asesoría financiera, tributaria ni legal.
 """
@@ -52,6 +55,8 @@ class Parametros:
     comision_venta_pct: float = 0.0
     fijo_compra_cop: float = 0.0
     fijo_venta_cop: float = 0.0
+    # False = operación interna (compra y venta dentro del mismo exchange/P2P): red = 0.
+    usa_red_usdt: bool = False
     fijo_red_usdt: float = 1.0
     gmf_tasa_pct: float = 0.4
     gmf_entrada_activo: bool = True
@@ -94,6 +99,11 @@ class Parametros:
         return self.margen_objetivo_pct / 100.0
 
     @property
+    def red_usdt_efectiva(self) -> float:
+        """Costo de red en USDT que se cobra: ``fijo_red_usdt`` solo si se mueve por la blockchain."""
+        return self.fijo_red_usdt if self.usa_red_usdt else 0.0
+
+    @property
     def tope_exento_cop(self) -> float:
         """Tope mensual exento del 4x1000 en COP (350 UVT = 18.330.900 en 2026)."""
         return self.uvt * self.gmf_exento_uvt
@@ -130,10 +140,10 @@ class Parametros:
 #: Metadatos de cada parámetro para la interfaz: etiqueta, unidad, estado y nota.
 PARAM_INFO: dict[str, dict] = {
     "comision_compra_pct": dict(
-        etiqueta="Comisión de compra", unidad="%", estado="CONTRADICTORIO",
+        etiqueta="Comisión de la plataforma al comprar", unidad="%", estado="CONTRADICTORIO",
         nota="P2P Binance: 0 a 0,35 % (revisar en la orden). Spot: 0,10 % [VERIFICADO]."),
     "comision_venta_pct": dict(
-        etiqueta="Comisión de venta", unidad="%", estado="CONTRADICTORIO",
+        etiqueta="Comisión de la plataforma al vender", unidad="%", estado="CONTRADICTORIO",
         nota="P2P Binance: 0 a 0,35 %. Spot: 0,10 % (0,075 % con BNB)."),
     "fijo_compra_cop": dict(
         etiqueta="Fijo por operación de compra (Fb)", unidad="COP", estado="NO VERIFICADO",
@@ -141,27 +151,33 @@ PARAM_INFO: dict[str, dict] = {
     "fijo_venta_cop": dict(
         etiqueta="Fijo por operación de venta (Fs)", unidad="COP", estado="NO VERIFICADO",
         nota="Transferencia/recarga: 0 a 3.500 COP."),
+    "usa_red_usdt": dict(
+        etiqueta="Mover USDT por la blockchain", unidad="sí/no", estado="SUPUESTO DE LA APP",
+        nota="Actívelo solo si retira/envía USDT a otra billetera o plataforma; si compra y vende "
+             "dentro de Binance P2P, el costo de red es 0."),
     "fijo_red_usdt": dict(
-        etiqueta="Fijo de red USDT (Fn)", unidad="USDT", estado="FUENTE SECUNDARIA",
-        nota="TRC20 ~1 (0,5 a 2). 0 si todo ocurre dentro del mismo exchange/P2P."),
+        etiqueta="Costo de red (USDT) (Fn)", unidad="USDT", estado="FUENTE SECUNDARIA",
+        nota="TRC20 ~1 (0,5 a 2). Solo se cobra si «Mover USDT por la blockchain» está activo."),
     "gmf_tasa_pct": dict(
         etiqueta="Tasa 4x1000 (GMF)", unidad="%", estado="VERIFICADO",
-        nota="0,4 % sobre débitos."),
+        nota="0,4 % solo sobre débitos (dinero que sale). Recibir dinero no paga."),
     "gmf_entrada_activo": dict(
-        etiqueta="4x1000 en la entrada (débito de compra)", unidad="sí/no", estado="VERIFICADO",
-        nota="Débito a un tercero; se aplica sobre el exceso del cupo exento."),
+        etiqueta="4x1000 al pagar la compra (débito)", unidad="sí/no", estado="VERIFICADO",
+        nota="Pagar la compra es un débito a un tercero; paga 0,4 % sobre lo que exceda el cupo exento."),
     "gmf_salida_activo": dict(
-        etiqueta="4x1000 en la salida (retiro del COP)", unidad="sí/no", estado="ESTIMACIÓN",
-        nota="No en ciclos reinvertidos; sí al cerrar/retirar a un tercero. Interpretación del informe."),
+        etiqueta="4x1000 al retirar lo vendido (débito)", unidad="sí/no", estado="ESTIMACIÓN",
+        nota="Recibir el pago de la venta es un crédito y no paga. Solo si luego retira/traslada ese "
+             "dinero a un tercero hay un débito; no en ciclos reinvertidos. Interpretación del informe."),
     "uvt": dict(
         etiqueta="UVT 2026", unidad="COP", estado="VERIFICADO",
         nota="Resolución DIAN 000238 de 2025."),
     "gmf_exento_uvt": dict(
-        etiqueta="Tope mensual exento 4x1000", unidad="UVT", estado="VERIFICADO",
-        nota="350 UVT = 18.330.900 COP. 0 si la cuenta no está marcada exenta; la aplicación automática es incierta."),
+        etiqueta="Cupo mensual exento de 4x1000", unidad="UVT", estado="VERIFICADO",
+        nota="Cuenta de ahorros marcada 350 UVT = 18.330.900 COP; Daviplata 65 UVT = 3.404.310. "
+             "0 si la cuenta no está marcada exenta; la aplicación automática es incierta."),
     "gmf_acumulado_mes_cop": dict(
         etiqueta="Débitos ya acumulados en el mes", unidad="COP", estado="VERIFICADO",
-        nota="Estado inicial del cupo consumido (0 a 18.330.900)."),
+        nota="Estado inicial del cupo exento consumido (0 a 18.330.900)."),
     "slippage_compra_cop": dict(
         etiqueta="Slippage de compra", unidad="COP/USDT", estado="ESTIMACIÓN",
         nota="P2P: 0 a 10 COP (por defecto 3). Spot <= 3.000 USDT: ~1 COP."),
@@ -249,6 +265,7 @@ def perfil_davivienda(cuenta: str = CUENTA_DAVIPLATA) -> dict:
     """
     return dict(
         fijo_compra_cop=0.0, fijo_venta_cop=0.0,
+        usa_red_usdt=False,  # compra y venta dentro de Binance P2P: sin costo de red
         gmf_entrada_activo=True, gmf_salida_activo=False,
         gmf_exento_uvt=CUENTAS_GMF[cuenta],
         retiros_gratis_mes=4.0, costo_retiro_extra_cop=0.0,
@@ -359,23 +376,54 @@ def factor_equilibrio(cb=0.0, cs=0.0, g_in=0.004, g_out=0.0):
 def gmf_efectivo(monto, exento_restante, tasa=0.004):
     """Tasa de 4x1000 efectiva sobre ``monto`` según el cupo exento restante.
 
-    ``g = tasa * max(0, monto - exento_restante) / monto`` (sección 5.2).
+    ``g = tasa * max(0, monto - exento_restante) / monto`` (sección 5.2). Se conserva por
+    compatibilidad; el motor usa :func:`debito_con_gmf` y :func:`monto_desde_debito`, que
+    distinguen el monto transferido (base del impuesto y del cupo) del total debitado.
     """
     if monto <= 0:
         return 0.0
     return tasa * max(0.0, monto - max(0.0, exento_restante)) / monto
 
 
-def _gmf_salida_en_objetivo(C, m, restante, tasa, iteraciones=50):
-    """GMF de salida efectivo cuando ``N = C(1+m)`` (punto fijo ``R = C(1+m)/(1-g)``)."""
-    g = 0.0
-    for _ in range(iteraciones):
-        R = C * (1 + m) / (1 - g)
-        g_nuevo = gmf_efectivo(R, restante, tasa)
-        if abs(g_nuevo - g) < 1e-15:
-            break
-        g = g_nuevo
-    return g
+def debito_con_gmf(X, restante, tasa=0.004):
+    """Débito de ``X`` COP transferidos a un tercero: devuelve ``(C, gmf)``.
+
+    ``gmf = tasa * max(0, X - max(0, restante))`` y ``C = X + gmf`` es lo que sale de la cuenta.
+    El cupo exento consumido por el débito es ``X`` (el GMF no consume cupo).
+    """
+    gmf = tasa * max(0.0, X - max(0.0, restante))
+    return X + gmf, gmf
+
+
+def monto_desde_debito(C, restante, tasa=0.004):
+    """Inversa cerrada de :func:`debito_con_gmf`: de ``C`` COP que salen, devuelve ``(X, gmf)``.
+
+    Si ``C <= restante`` todo es exento (``X = C``, ``gmf = 0``); si no,
+    ``X = (C + tasa * restante) / (1 + tasa)`` y ``gmf = C - X``.
+    """
+    r = max(0.0, restante)
+    if C <= r:
+        return C, 0.0
+    X = (C + tasa * r) / (1 + tasa)
+    return X, C - X
+
+
+def _retiro_para_neto(N, restante, tasa):
+    """Retiro ``R`` tal que ``R - tasa*max(0, R - restante) = N`` (inversa de la salida)."""
+    r = max(0.0, restante)
+    if N <= r:
+        return N
+    return (N - tasa * r) / (1 - tasa)
+
+
+def _gmf_salida_en_objetivo(C, m, restante, tasa):
+    """GMF de salida efectivo (fracción de ``R``) cuando el neto es ``N = C(1+m)``.
+
+    Cerrado: ``R = N`` si cabe en el cupo; si no, ``R = (N - tasa*restante)/(1 - tasa)``.
+    """
+    N = C * (1 + m)
+    R = _retiro_para_neto(N, restante, tasa)
+    return (R - N) / R if R > 0 else 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -396,6 +444,17 @@ class Operacion:
         if self.unidad.upper() == "USDT":
             return self.monto * self.precio_compra
         return self.monto
+
+
+#: Nombres de cada costo en :meth:`ResultadoOperacion.costos` (tablas, gráficos, exportación).
+COSTO_COMISION_COMPRA = "Comisión compra"
+COSTO_GMF_COMPRA = "4x1000 al pagar la compra"
+COSTO_RED = "Costo de red (USDT)"
+COSTO_SLIPPAGE_COMPRA = "Slippage compra"
+COSTO_SLIPPAGE_VENTA = "Slippage venta"
+COSTO_COMISION_VENTA = "Comisión venta"
+COSTO_GMF_RETIRO = "4x1000 al retirar lo vendido"
+COSTO_FIJOS = "Fijos COP"
 
 
 @dataclass
@@ -437,23 +496,36 @@ class ResultadoOperacion:
     tope_movimientos: float = 0.0       # tope mensual de movimientos (COP); 0 = sin tope
     movimientos_antes: float = 0.0      # compras + ventas acumuladas en la billetera
     movimientos_despues: float = 0.0
+    pago_compra: float = 0.0            # X de la compra: transferido (base del 4x1000 y del cupo)
+    ingreso_venta: float = 0.0          # R: pago de la venta que entra a la cuenta (crédito)
+    retiro: float = 0.0                 # R retirado a un tercero si gmf_salida_activo, si no 0
+    dinero_sale: float = 0.0            # débitos de la operación (pagan 4x1000): C + retiro + GMF
+    dinero_entra: float = 0.0           # créditos de la operación (no pagan 4x1000): R
+    ps_min_sin_cupo: float = 0.0        # equilibrio cotizado si el 4x1000 se cobrara completo
+    spread_min_sin_cupo: float = 0.0    # ps_min_sin_cupo - compra cotizada (COP/USDT)
+    margen_min_sin_cupo_pct: float = 0.0  # spread_min_sin_cupo / compra cotizada (fracción)
 
     @property
     def supera_tope_movimientos(self) -> bool:
         """``True`` si tras esta operación el acumulado de movimientos supera el tope mensual."""
         return self.tope_movimientos > 0 and self.movimientos_despues > self.tope_movimientos + 1e-6
 
+    @property
+    def cupo_consumido(self) -> float:
+        """Débitos de esta operación que cuentan para el cupo exento (los ``X``, sin el GMF)."""
+        return self.acumulado_despues - self.acumulado_antes
+
     def costos(self) -> dict[str, float]:
         """Costos por concepto (todos positivos), en COP."""
         return {
-            "Comisión compra": self.comision_compra,
-            "4x1000 entrada": self.gmf_entrada,
-            "Red USDT": self.red,
-            "Slippage compra": self.slippage_compra,
-            "Slippage venta": self.slippage_venta,
-            "Comisión venta": self.comision_venta,
-            "4x1000 salida": self.gmf_salida,
-            "Fijos COP": self.fijos,
+            COSTO_COMISION_COMPRA: self.comision_compra,
+            COSTO_GMF_COMPRA: self.gmf_entrada,
+            COSTO_RED: self.red,
+            COSTO_SLIPPAGE_COMPRA: self.slippage_compra,
+            COSTO_SLIPPAGE_VENTA: self.slippage_venta,
+            COSTO_COMISION_VENTA: self.comision_venta,
+            COSTO_GMF_RETIRO: self.gmf_salida,
+            COSTO_FIJOS: self.fijos,
         }
 
     @property
@@ -472,6 +544,19 @@ def analizar_operacion(op: Operacion, p: Parametros, acumulado_mes: float = 0.0,
     (por defecto ``p.movimientos_acumulado_mes_cop``) lleva el acumulado de compras +
     ventas para el tope de un depósito de bajo monto, y ``numero_retiro`` (por defecto
     ``p.retiros_hechos_mes + 1``) decide si la venta paga el costo de retiro.
+
+    4x1000 exacto (solo débitos):
+
+    * **Pagar la compra** (``gmf_entrada_activo``): ``C`` es todo lo que sale de la cuenta e
+      incluye el GMF. Con :func:`monto_desde_debito` se obtiene ``X`` (lo transferido) y el
+      GMF; ``g_in = GMF / X`` para que ``C/(1+g_in) = X`` y las fórmulas del informe sigan iguales.
+    * **Recibir la venta** (``R``) es un crédito: nunca paga 4x1000.
+    * **Retirar lo vendido** (``gmf_salida_activo``): se transfieren los ``R`` COP a un tercero
+      (``X = R``) y el banco debita además ``GMF = tasa*max(0, R - restante)``
+      (:func:`debito_con_gmf`); el neto es ``N = R - GMF = R(1 - g_out)``. Con el cupo agotado
+      es exactamente la fórmula del informe ``N = R(1 - 0,004)``.
+
+    El cupo exento se consume con los ``X`` (no con el GMF).
     """
     if op.precio_compra <= 0 or op.precio_venta <= 0 or op.monto <= 0:
         raise ValueError(f"Operación {indice}: precios y monto deben ser mayores que 0.")
@@ -481,7 +566,7 @@ def analizar_operacion(op: Operacion, p: Parametros, acumulado_mes: float = 0.0,
         numero_retiro = p.retiros_hechos_mes + 1
     cb, cs, tasa = p.cb, p.cs, p.gmf_tasa
     costo_retiro = p.costo_retiro(numero_retiro)
-    Fb, Fs, Fn = p.fijo_compra_cop, p.fijo_venta_cop + costo_retiro, p.fijo_red_usdt
+    Fb, Fs, Fn = p.fijo_compra_cop, p.fijo_venta_cop + costo_retiro, p.red_usdt_efectiva
     Pb_q, Ps_q = op.precio_compra, op.precio_venta
     Pb = Pb_q + p.slippage_compra_cop
     Ps = Ps_q - p.slippage_venta_cop
@@ -491,11 +576,14 @@ def analizar_operacion(op: Operacion, p: Parametros, acumulado_mes: float = 0.0,
     tope = p.tope_exento_cop
     acum = acumulado_antes = acumulado_mes
 
-    # Entrada
-    g_in = gmf_efectivo(C, tope - acum, tasa) if p.gmf_entrada_activo else 0.0
+    # Entrada: pagar la compra es un débito (C ya incluye el GMF).
     if p.gmf_entrada_activo:
-        acum += C
-    C_neto = C / (1 + g_in) - Fb
+        X_in, gmf_in = monto_desde_debito(C, tope - acum, tasa)
+        acum += X_in
+    else:
+        X_in, gmf_in = C, 0.0
+    g_in = gmf_in / X_in
+    C_neto = X_in - Fb                     # = C/(1+g_in) - Fb
     if C_neto <= 0:
         raise ValueError(f"Operación {indice}: el fijo de compra supera el capital.")
     Qb = C_neto / (Pb * (1 + cb))
@@ -503,13 +591,16 @@ def analizar_operacion(op: Operacion, p: Parametros, acumulado_mes: float = 0.0,
     if Q <= 0:
         raise ValueError(f"Operación {indice}: el fijo de red supera los USDT comprados.")
 
-    # Salida
+    # Salida: el pago de la venta entra (crédito, sin 4x1000); retirarlo es otro débito.
     R = Q * Ps * (1 - cs) - Fs
     restante_salida = tope - acum
-    g_out = gmf_efectivo(R, restante_salida, tasa) if p.gmf_salida_activo else 0.0
-    if p.gmf_salida_activo:
-        acum += max(R, 0.0)
-    N = R * (1 - g_out)
+    if p.gmf_salida_activo and R > 0:
+        _, gmf_out = debito_con_gmf(R, restante_salida, tasa)
+        acum += R
+        g_out = gmf_out / R
+    else:
+        gmf_out = g_out = 0.0
+    N = R - gmf_out                        # = R(1 - g_out)
 
     # Equilibrio y objetivos (con las tasas de GMF que regirían en ese punto)
     if p.gmf_salida_activo:
@@ -522,6 +613,10 @@ def analizar_operacion(op: Operacion, p: Parametros, acumulado_mes: float = 0.0,
     pb_max_ef = precio_maximo_compra(C, Ps, cb, cs, g_in, g_out_eq, Fb, Fs, Fn, 0.0)
     ps_min = ps_min_ef + p.slippage_venta_cop
     margen = Ps_q - ps_min
+    # Mismo equilibrio si el cupo ya estuviera agotado (4x1000 completo en cada débito activo).
+    ps_min_sin_cupo = precio_minimo_venta(
+        C, Pb, cb, cs, tasa if p.gmf_entrada_activo else 0.0, tasa if p.gmf_salida_activo else 0.0,
+        Fb, Fs, Fn, 0.0) + p.slippage_venta_cop
 
     neto = N - C
     if abs(margen) <= p.tolerancia_equilibrio_cop:
@@ -537,13 +632,13 @@ def analizar_operacion(op: Operacion, p: Parametros, acumulado_mes: float = 0.0,
         usdt_brutos=Qb, usdt_netos=Q,
         costo_bruto=Qb * Pb_q,
         comision_compra=C_neto - C_neto / (1 + cb),
-        gmf_entrada=C - C / (1 + g_in),
+        gmf_entrada=gmf_in,
         red=Fn * Ps_q,
         slippage_compra=Qb * p.slippage_compra_cop,
         slippage_venta=Q * p.slippage_venta_cop,
         ingreso_bruto=Q * Ps_q,
         comision_venta=Q * Ps * cs,
-        gmf_salida=R * g_out,
+        gmf_salida=gmf_out,
         fijos=Fb + Fs,
         neto_final=N, neto_cop=neto, neto_pct=N / C - 1,
         movimiento_precio=Qb * (Ps_q - Pb_q),
@@ -557,6 +652,14 @@ def analizar_operacion(op: Operacion, p: Parametros, acumulado_mes: float = 0.0,
         movimientos_antes=movimientos_mes,
         # Débito de la compra (C) + crédito de la venta (R) pasan por la billetera.
         movimientos_despues=movimientos_mes + C + max(R, 0.0),
+        pago_compra=X_in,
+        ingreso_venta=R,
+        retiro=R if p.gmf_salida_activo and R > 0 else 0.0,
+        dinero_sale=C + (R + gmf_out if p.gmf_salida_activo and R > 0 else 0.0),
+        dinero_entra=max(R, 0.0),
+        ps_min_sin_cupo=ps_min_sin_cupo,
+        spread_min_sin_cupo=ps_min_sin_cupo - Pb_q,
+        margen_min_sin_cupo_pct=(ps_min_sin_cupo - Pb_q) / Pb_q,
     )
 
 
@@ -586,6 +689,61 @@ class Resumen:
     tope_movimientos_uvt: float = 0.0
     movimientos_final: float = 0.0
     tope_movimientos_superado_en: int | None = None  # 0 = ya superado al iniciar
+    # Subida mínima para no perder si el cupo exento del 4x1000 estuviera agotado.
+    spread_min_sin_cupo_prom: float = 0.0       # COP/USDT
+    spread_min_sin_cupo_max: float = 0.0
+    margen_min_sin_cupo_pct_prom: float = 0.0   # fracción sobre el precio de compra cotizado
+    margen_min_sin_cupo_pct_max: float = 0.0
+    tope_exento: float = 0.0                    # cupo exento mensual en COP
+    acumulado_inicial: float = 0.0              # débitos del mes antes de estas operaciones
+
+
+def margen_minimo_sin_cupo(p: Parametros, precio_compra: float,
+                           capital: float = 1_000_000.0) -> tuple[float, float, float]:
+    """Subida mínima para no perder si el 4x1000 se cobra completo (cupo exento agotado).
+
+    Devuelve ``(ps_min, spread_cop, pct)``: precio de venta cotizado mínimo, diferencia con el
+    precio de compra cotizado (COP/USDT) y esa diferencia como fracción del precio de compra.
+    Usa las mismas comisiones, fijos, red y slippage de ``p``. Sin fijos ni slippage ``pct`` es
+    ``factor_equilibrio(cb, cs, tasa, g_out) - 1`` (≈ 0,40 % con solo la compra gravada,
+    ≈ 0,80 % con compra y retiro).
+    """
+    r = analizar_operacion(Operacion(precio_compra, precio_compra, capital), p,
+                           acumulado_mes=p.tope_exento_cop)
+    return r.ps_min_sin_cupo, r.spread_min_sin_cupo, r.margen_min_sin_cupo_pct
+
+
+def margen_minimo_sin_cupo_simple(p: Parametros) -> float:
+    """Fracción mínima de subida con el cupo agotado, sin fijos, red ni slippage."""
+    return factor_equilibrio(p.cb, p.cs, p.gmf_tasa if p.gmf_entrada_activo else 0.0,
+                             p.gmf_tasa if p.gmf_salida_activo else 0.0) - 1
+
+
+def aviso_cupo_gmf(resumen: Resumen, p: Parametros) -> str:
+    """Advertencia cuando se agota el cupo mensual exento del 4x1000 (vacía si no aplica).
+
+    Aplica si algún débito paga 4x1000 y el cupo ya estaba agotado al iniciar, se agota en una
+    operación o el acumulado final lo supera. Incluye la subida mínima con el cupo agotado.
+    """
+    if not (p.gmf_entrada_activo or p.gmf_salida_activo) or p.gmf_tasa <= 0:
+        return ""
+    tope = resumen.tope_exento
+    en = resumen.cupo_agotado_en
+    if en is None and resumen.acumulado_final <= tope + 1e-6:
+        return ""
+    cupo = f"{fmt_num(p.gmf_exento_uvt, 0)} UVT = {fmt_cop(tope)}"
+    tasa = f"{fmt_num(p.gmf_tasa_pct, 2)} %"
+    if tope <= 0:
+        donde = f"⚠ Su cuenta no tiene cupo mensual exento de 4x1000 ({cupo}): cada débito paga {tasa}."
+    elif en == 0:
+        donde = (f"⚠ El cupo mensual exento de 4x1000 ({cupo}) ya estaba agotado al iniciar: desde la "
+                 f"operación #1 cada débito paga {tasa}.")
+    else:
+        donde = (f"⚠ Superó el cupo mensual exento de 4x1000 ({cupo}) en la operación #{en or 1}: desde "
+                 f"ahí cada débito paga {tasa}.")
+    return (f"{donde} Para no perder necesita vender al menos "
+            f"{fmt_pct(resumen.margen_min_sin_cupo_pct_prom, 2)} (≈ {fmt_cop(resumen.spread_min_sin_cupo_prom, 2)} "
+            f"por USDT) por encima de lo que compró.")
 
 
 def aviso_tope_movimientos(resumen: Resumen) -> str:
@@ -631,6 +789,8 @@ def simular(operaciones: list[Operacion], p: Parametros) -> tuple[list[Resultado
         for k, v in r.costos().items():
             costos[k] = costos.get(k, 0.0) + v
     spreads = [r.spread_minimo for r in resultados]
+    sin_cupo = [r.spread_min_sin_cupo for r in resultados]
+    sin_cupo_pct = [r.margen_min_sin_cupo_pct for r in resultados]
     resumen = Resumen(
         capital_total=capital,
         neto_total=neto,
@@ -654,6 +814,12 @@ def simular(operaciones: list[Operacion], p: Parametros) -> tuple[list[Resultado
         tope_movimientos_uvt=p.tope_movimientos_uvt,
         movimientos_final=movs,
         tope_movimientos_superado_en=tope_superado_en,
+        spread_min_sin_cupo_prom=sum(sin_cupo) / len(sin_cupo),
+        spread_min_sin_cupo_max=max(sin_cupo),
+        margen_min_sin_cupo_pct_prom=sum(sin_cupo_pct) / len(sin_cupo_pct),
+        margen_min_sin_cupo_pct_max=max(sin_cupo_pct),
+        tope_exento=p.tope_exento_cop,
+        acumulado_inicial=p.gmf_acumulado_mes_cop,
     )
     return resultados, resumen
 
@@ -668,60 +834,90 @@ class ResultadoMaker:
 
     capital_inicial: float       # USDT que se ponen a la venta
     tasa_venta: float            # COP por USDT al que se vende
-    cop_recibidos: float         # COP recibidos: capital_inicial * tasa_venta
+    cop_recibidos: float         # COP recibidos (crédito, sin 4x1000): capital_inicial * tasa_venta
     gmf_pct: float               # 4x1000 en porcentaje (0,4)
-    gmf_cop: float               # 4x1000 sobre el débito de COP de la recompra
+    gmf_cop: float               # 4x1000 del débito de la recompra (sobre lo que excede el cupo)
     tasa_compra: float           # COP por USDT al que se recompra
-    usdt_recomprados: float      # (cop_recibidos - gmf_cop) / tasa_compra
-    comision_pct: float          # cobro de la plataforma en porcentaje (0,4)
+    usdt_recomprados: float      # cop_pagados / tasa_compra
+    comision_pct: float          # comisión de la plataforma en porcentaje (0,4)
     comision: float              # usdt_recomprados * comision_pct / 100
-    capital_final: float         # usdt_recomprados - comision
+    capital_final: float         # usdt_recomprados - comision - red_usdt
     ganancia_neta: float         # capital_final - capital_inicial
     ganancia_pct: float          # fracción sobre el capital inicial
     tasa_compra_max: float       # recompra más cara con la que no se pierde
     tasa_venta_min: float        # venta más barata con la que no se pierde
     veredicto: str               # GANA / PIERDE / EQUILIBRIO
+    cop_pagados: float = 0.0     # X: pesos que recibe el vendedor (cop_recibidos - gmf_cop)
+    cupo_restante_cop: float = 0.0   # cupo exento disponible antes de la recompra
+    cupo_consumido: float = 0.0  # parte del cupo exento usada por la recompra: min(X, cupo)
+    red_usdt: float = 0.0        # costo de red restado al final (0 = operación interna)
+    margen_minimo_pct: float = 0.0           # 1 - tasa_compra_max / tasa_venta
+    margen_minimo_sin_cupo_pct: float = 0.0  # lo mismo con el cupo exento agotado
+
+    def montos_mostrados(self) -> tuple[int, int, int]:
+        """``(COP recibidos, COP pagados, 4x1000)`` redondeados a pesos y que cuadran.
+
+        Se redondean recibidos y pagados; el 4x1000 mostrado es su diferencia (difiere del
+        valor exacto en menos de 1 COP), así «recibidos = pagados + 4x1000» siempre cuadra.
+        """
+        recibidos, pagados = round(self.cop_recibidos), round(self.cop_pagados)
+        return recibidos, pagados, recibidos - pagados
 
 
 def calcular_maker(capital_usdt: float, tasa_venta: float, tasa_compra: float,
-                   comision_pct: float = 0.4, gmf_pct: float = 0.4) -> ResultadoMaker:
+                   comision_pct: float = 0.4, gmf_pct: float = 0.4,
+                   cupo_restante_cop: float = 0.0, red_usdt: float = 0.0) -> ResultadoMaker:
     """Ciclo como maker: se venden USDT por COP y se recompran más barato.
 
-        COP recibidos    = Capital * Tasa venta
-        4x1000           = COP recibidos - COP recibidos / (1 + 4x1000)   (débito de la recompra)
-        USDT recomprados = (COP recibidos - 4x1000) / Tasa compra
-        Comisión         = USDT recomprados * cobro de la plataforma (0,4 %)
-        Capital final    = USDT recomprados - Comisión
+        COP recibidos    = Capital * Tasa venta               (crédito: no paga 4x1000)
+        X, 4x1000        = monto_desde_debito(COP recibidos, cupo_restante, h)
+                           (recomprar es el débito: sale todo el saldo; el vendedor recibe X)
+        USDT recomprados = X / Tasa compra
+        Comisión         = USDT recomprados * comisión de la plataforma (0,4 %)
+        Capital final    = USDT recomprados - Comisión - red_usdt
         Ganancia neta    = Capital final - Capital inicial
 
-    Con plataforma ``g`` y 4x1000 ``h``: no se pierde mientras
-    ``Tasa compra <= Tasa venta * (1 - g) / (1 + h)``. Si ``gmf_pct`` es 0 se obtiene la
-    fórmula sin 4x1000. El 4x1000 es plano (no descuenta el cupo exento mensual).
+    Con plataforma ``g`` y 4x1000 ``h`` (``X`` depende solo de los COP recibidos):
+    ``Tasa compra máx = X(1-g)/(Capital + red)``; para la venta mínima,
+    ``Xreq = Tasa compra*(Capital + red)/(1-g)``, ``COP mín = Xreq`` si cabe en el cupo y si no
+    ``Xreq(1+h) - h*cupo``, y ``Tasa venta mín = COP mín / Capital``. Con cupo 0 y red 0 son
+    ``Tasa venta*(1-g)/(1+h)`` y ``Tasa compra*(1+h)/(1-g)``.
     """
     if capital_usdt <= 0 or tasa_venta <= 0 or tasa_compra <= 0:
         raise ValueError("Capital y tasas deben ser mayores que 0.")
     if not 0 <= comision_pct < 100 or not 0 <= gmf_pct < 100:
         raise ValueError("Las comisiones deben estar entre 0 y 100 %.")
+    if red_usdt < 0 or cupo_restante_cop < 0:
+        raise ValueError("El costo de red y el cupo restante no pueden ser negativos.")
     g, h = comision_pct / 100.0, gmf_pct / 100.0
+    cupo = cupo_restante_cop
     cop = capital_usdt * tasa_venta
-    cop_netos = cop / (1 + h)
-    recomprados = cop_netos / tasa_compra
+    X, gmf = monto_desde_debito(cop, cupo, h)
+    recomprados = X / tasa_compra
     comision = recomprados * g
-    final = recomprados - comision
+    final = recomprados - comision - red_usdt
     ganancia = final - capital_usdt
     if abs(ganancia) < 5e-9 * capital_usdt:
         veredicto = "EQUILIBRIO"
     else:
         veredicto = "GANA" if ganancia > 0 else "PIERDE"
+    necesario = capital_usdt + red_usdt          # USDT que deben quedar tras la comisión
+    tasa_compra_max = X * (1 - g) / necesario
+    x_req = tasa_compra * necesario / (1 - g)
+    cop_min = x_req if x_req <= cupo else x_req * (1 + h) - h * cupo
+    tasa_compra_max_sin_cupo = cop / (1 + h) * (1 - g) / necesario
     return ResultadoMaker(
         capital_inicial=capital_usdt, tasa_venta=tasa_venta, cop_recibidos=cop,
-        gmf_pct=gmf_pct, gmf_cop=cop - cop_netos,
+        gmf_pct=gmf_pct, gmf_cop=gmf,
         tasa_compra=tasa_compra, usdt_recomprados=recomprados, comision_pct=comision_pct,
         comision=comision, capital_final=final, ganancia_neta=ganancia,
         ganancia_pct=ganancia / capital_usdt,
-        tasa_compra_max=tasa_venta * (1 - g) / (1 + h),
-        tasa_venta_min=tasa_compra * (1 + h) / (1 - g),
+        tasa_compra_max=tasa_compra_max,
+        tasa_venta_min=cop_min / capital_usdt,
         veredicto=veredicto,
+        cop_pagados=X, cupo_restante_cop=cupo, cupo_consumido=min(X, cupo), red_usdt=red_usdt,
+        margen_minimo_pct=1 - tasa_compra_max / tasa_venta,
+        margen_minimo_sin_cupo_pct=1 - tasa_compra_max_sin_cupo / tasa_venta,
     )
 
 
@@ -776,15 +972,18 @@ def lineas_desglose(r: ResultadoOperacion) -> list[tuple[str, str]]:
         ("Precio compra / venta cotizados", f"{fmt_num(op.precio_compra, 2)} / {fmt_num(op.precio_venta, 2)} COP"),
         ("Precio compra / venta efectivos", f"{fmt_num(r.precio_compra_ef, 2)} / {fmt_num(r.precio_venta_ef, 2)} COP"),
         ("Capital que sale de la cuenta (C)", monto),
+        ("Dinero que sale de la cuenta (paga 4x1000)", fmt_cop(r.dinero_sale) + (
+            "  (compra + retiro)" if r.retiro else "  (pago de la compra)")),
+        ("Dinero que entra (no paga 4x1000)", fmt_cop(r.dinero_entra) + "  (pago de la venta)"),
         ("USDT comprados (antes de red) / netos (Q)", f"{fmt_num(r.usdt_brutos, 4)} / {fmt_num(r.usdt_netos, 4)}"),
         ("Costo bruto (USDT x precio compra)", fmt_cop(r.costo_bruto)),
-        ("Comisión de compra", fmt_cop(r.comision_compra)),
-        ("4x1000 entrada", f"{fmt_cop(r.gmf_entrada)}  (tasa efectiva {fmt_pct(r.g_in, 4)})"),
-        ("Red USDT", fmt_cop(r.red)),
+        ("Comisión de la plataforma al comprar", fmt_cop(r.comision_compra)),
+        (COSTO_GMF_COMPRA, f"{fmt_cop(r.gmf_entrada)}  (tasa efectiva {fmt_pct(r.g_in, 4)})"),
+        (COSTO_RED, fmt_cop(r.red)),
         ("Slippage compra + venta", f"{fmt_cop(r.slippage_compra)} + {fmt_cop(r.slippage_venta)}"),
         ("Ingreso bruto (Q x precio venta)", fmt_cop(r.ingreso_bruto)),
-        ("Comisión de venta", fmt_cop(r.comision_venta)),
-        ("4x1000 salida", f"{fmt_cop(r.gmf_salida)}  (tasa efectiva {fmt_pct(r.g_out, 4)})"),
+        ("Comisión de la plataforma al vender", fmt_cop(r.comision_venta)),
+        (COSTO_GMF_RETIRO, f"{fmt_cop(r.gmf_salida)}  (tasa efectiva {fmt_pct(r.g_out, 4)})"),
         ("Fijos COP (compra + venta)", fmt_cop(r.fijos)),
         ("Costos totales", fmt_cop(r.costo_total)),
         ("Neto final en la cuenta (N)", fmt_cop(r.neto_final)),
@@ -795,7 +994,10 @@ def lineas_desglose(r: ResultadoOperacion) -> list[tuple[str, str]]:
         ("Precio máximo de compra (para esta venta)", f"{fmt_num(r.pb_max, 2)} COP/USDT"),
         ("Spread mínimo requerido", f"{fmt_num(r.spread_minimo, 2)} COP"),
         ("Margen sobre el equilibrio", f"{'+' if r.margen_equilibrio > 0 else ''}{fmt_num(r.margen_equilibrio, 2)} COP/USDT"),
-        ("Cupo 4x1000 consumido (antes -> después)", f"{fmt_cop(r.acumulado_antes)} -> {fmt_cop(r.acumulado_despues)}"),
+        ("Subida mínima con el cupo agotado", f"{fmt_num(r.spread_min_sin_cupo, 2)} COP/USDT "
+                                              f"({fmt_pct(r.margen_min_sin_cupo_pct, 2)})"),
+        ("Cupo exento de 4x1000 usado (antes -> después)",
+         f"{fmt_cop(r.acumulado_antes)} -> {fmt_cop(r.acumulado_despues)}"),
         ("Veredicto", r.veredicto),
     ]
     return lineas[:-1] + extra + lineas[-1:]
@@ -833,17 +1035,17 @@ def generar_conclusiones(resultados: list[ResultadoOperacion], resumen: Resumen,
              f"{fmt_num(100 * resumen.spread_min_prom / precio_medio, 2)} % de movimiento a favor "
              f"sobre el precio medio de compra ({fmt_num(precio_medio, 0)} COP).")
     tope = p.tope_exento_cop
-    if p.gmf_entrada_activo or p.gmf_salida_activo:
-        if resumen.cupo_agotado_en == 0:
-            t.append(f"El cupo exento de 4x1000 ({fmt_cop(tope)}) ya estaba agotado al iniciar: "
-                     f"todas las operaciones pagan 4x1000.")
-        elif resumen.cupo_agotado_en:
-            t.append(f"El cupo exento de 4x1000 ({fmt_cop(tope)} = {fmt_num(p.gmf_exento_uvt, 0)} UVT) se agotó "
-                     f"en la operación #{resumen.cupo_agotado_en}; desde ahí cada débito paga "
-                     f"{fmt_num(p.gmf_tasa_pct, 2)} %.")
+    if (p.gmf_entrada_activo or p.gmf_salida_activo) and p.gmf_tasa > 0:
+        aviso = aviso_cupo_gmf(resumen, p)
+        if aviso:
+            t.append(aviso.lstrip("⚠ "))
         else:
-            t.append(f"El cupo exento de 4x1000 no se agotó: quedan "
-                     f"{fmt_cop(max(0.0, tope - resumen.acumulado_final))} del mes.")
+            t.append(f"El cupo exento de 4x1000 ({fmt_num(p.gmf_exento_uvt, 0)} UVT = {fmt_cop(tope)}) no se "
+                     f"agotó: quedan {fmt_cop(max(0.0, tope - resumen.acumulado_final))} del mes. Si se "
+                     f"agota, para no perder necesitaría vender al menos "
+                     f"{fmt_pct(resumen.margen_min_sin_cupo_pct_prom, 2)} (≈ "
+                     f"{fmt_cop(resumen.spread_min_sin_cupo_prom, 2)} por USDT) por encima de lo que compró. "
+                     "Solo pagan 4x1000 los débitos; recibir el pago de la venta no paga.")
     if resumen.tope_movimientos > 0:
         aviso = aviso_tope_movimientos(resumen)
         if aviso:
@@ -857,12 +1059,15 @@ def generar_conclusiones(resultados: list[ResultadoOperacion], resumen: Resumen,
         t.append(f"{n_retiros_cobrados} venta(s) pagaron el costo de retiro de "
                  f"{fmt_cop(p.costo_retiro_extra_cop)} por superar los {fmt_num(p.retiros_gratis_mes, 0)} "
                  "retiros gratis del mes.")
-    if p.fijo_red_usdt > 0:
+    red = p.red_usdt_efectiva
+    if red > 0:
         pesadas = [r.indice for r in resultados if r.capital and r.red / r.capital > 0.001]
         if pesadas:
-            t.append(f"El fijo de red ({fmt_num(p.fijo_red_usdt, 2)} USDT) pesa más de 0,1 % en las "
-                     f"operaciones {', '.join('#' + str(i) for i in pesadas)}; el informe sugiere al menos "
-                     f"{fmt_num(p.fijo_red_usdt / 0.001, 0)} USDT por operación para diluirlo.")
+            t.append(f"El costo de red ({fmt_num(red, 2)} USDT por mover USDT por la blockchain) pesa más "
+                     f"de 0,1 % en las operaciones {', '.join('#' + str(i) for i in pesadas)}; el informe "
+                     f"sugiere al menos {fmt_num(red / 0.001, 0)} USDT por operación para diluirlo.")
+    elif p.fijo_red_usdt > 0:
+        t.append("Operación interna (sin mover USDT por la blockchain): el costo de red es 0.")
     t.append("Recuerde: el P2P real (Nequi, Bancolombia, Daviplata) cotiza por anuncio y puede diferir de "
              "las referencias; varios parámetros son estimaciones. Esto es educativo, no asesoría financiera.")
     return "\n".join("- " + x for x in t)
@@ -882,5 +1087,7 @@ def operaciones_ejemplo() -> list[Operacion]:
         Operacion(3467, 3460, 1_500, "USDT"),      # ida y vuelta instantánea: pierde
         Operacion(3454, 3524, 4_000_000, "COP"),   # captura de oscilación: gana
         Operacion(3540, 3549, 800, "USDT"),        # spread insuficiente: pierde
-        Operacion(3455, 3479, 3_000_000, "COP"),   # cercana al equilibrio (fin de semana)
+        # Cercana al equilibrio (fin de semana). Era 3.479 con red de 1 USDT siempre activa; con la
+        # red apagada por defecto (operación interna) 3.475 queda a ~0,2 COP del equilibrio.
+        Operacion(3455, 3475, 3_000_000, "COP"),
     ]

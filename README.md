@@ -2,7 +2,8 @@
 
 Aplicación de escritorio (Python 3, solo biblioteca estándar, tkinter) que simula operaciones
 de comprar USDT con pesos y venderlos después, descontando comisiones, 4x1000 (GMF) con su
-cupo exento mensual, red USDT y slippage. Calcula el neto, el punto de equilibrio y genera
+cupo exento mensual (solo sobre los débitos), costo de red USDT (solo si mueve USDT por la
+blockchain) y slippage. Calcula el neto, el punto de equilibrio y genera
 gráficos propios.
 
 > **Aviso:** herramienta **educativa**. No es asesoría financiera, tributaria ni legal.
@@ -36,12 +37,12 @@ La ventana abre con 10 operaciones de ejemplo **ya calculadas**. Las pestañas s
 | Pestaña | Para qué sirve |
 |---|---|
 | **Inicio** | Qué hace la app, los 4 pasos y un resumen del último cálculo (resultado total, cuántas ganan, el costo que más pesa y el cupo de 4x1000 usado). |
-| **1 · Mi configuración** | Elija un **perfil** (Binance P2P, Spot, peor caso, caso ideal, Davivienda + Daviplata) y la **cuenta que paga**. Los parámetros están agrupados por tema (comisiones, 4x1000, costos fijos, precio real, billetera, criterios); cada uno tiene un «?» con su explicación y un estado ✓ verificado / ⚠ estimado. |
+| **1 · Mi configuración** | Elija un **perfil** (Binance P2P, Spot, peor caso, caso ideal, Davivienda + Daviplata) y la **cuenta que paga**. Los parámetros están agrupados por tema (comisiones de la plataforma, 4x1000, costos fijos y de red, precio real, billetera, criterios); cada uno tiene un «?» con su explicación y un estado ✓ verificado / ⚠ estimado. La línea del **cupo exento de 4x1000** se colorea (verde, ámbar desde el 80 % usado, rojo agotado), dice cuánto debería subir el precio si el cupo se agota y trae los botones **«Seguir el mes con lo acumulado»** (copia el estado final de la última simulación, con confirmación para no sumarlo dos veces) y **«Empezar mes nuevo»**. La casilla **«Mover USDT por la blockchain»** activa el costo de red (apagada = operación interna, red 0). |
 | **2 · Precios del mercado** | Opcional. «Precio de referencia» (Binance spot y TRM, en tarjetas, con la explicación de qué pasa si compra y vende ya) y «Anuncios P2P reales» (con «Copiar a operaciones»). Sin internet se escriben a mano. |
-| **3 · Mis operaciones** | Las 10 filas: *Compro a*, *Vendo a*, *¿Cuánto?* (COP o USDT). Al calcular muestra *Gano / pierdo*, *%*, *Vender mínimo a* (punto de equilibrio), *Margen* y *Resultado*. |
-| **4 · Resultados** | Tarjetas de resumen, tabla de operaciones (clic = detalle línea por línea a la derecha), conclusiones automáticas e informe completo. Botones para guardar en CSV (Excel) y Markdown. |
+| **3 · Mis operaciones** | Las 10 filas: *Compro a*, *Vendo a*, *¿Cuánto?* (COP o USDT). Al calcular muestra *Gano / pierdo*, *%*, *Vender mínimo a* (punto de equilibrio), *Margen* y *Resultado*. Junto a «Calcular» está la misma casilla de red («Red USDT: no se cobra (operación interna)» o «1 USDT por operación») y, si se supera el cupo exento de 4x1000, un aviso en rojo con la subida mínima para no perder. |
+| **4 · Resultados** | Tarjetas de resumen (la del cupo exento incluye el margen mínimo si el cupo se agota), aviso de cupo agotado, tabla de operaciones (clic = detalle línea por línea a la derecha, con «Dinero que sale (paga 4x1000)» y «Dinero que entra (no paga)»), conclusiones automáticas e informe completo («Cupo exento usado» y «Subida mínima con el cupo agotado»). Botones para guardar en CSV (Excel) y Markdown. |
 | **5 · Gráficos** | Ganancia por operación, precios contra el mínimo, costos por operación y cascada total (con tooltips). |
-| **6 · Maker (COP)** | Ciclo inverso como maker, en pesos: vende USDT a una tasa, recibe COP y recompra USDT a otra. Tabla *Capital inicial → Tasa venta → COP recibidos → 4x1000 → Tasa compra → USDT recomprados → Comisión plataforma → Capital final → Ganancia neta*, calculada en vivo, con el equilibrio de cada tasa. |
+| **6 · Maker (COP)** | Ciclo inverso como maker, en pesos: vende USDT a una tasa, recibe COP y recompra USDT a otra. Tabla *Capital inicial → Tasa venta → COP recibidos → 4x1000 → Tasa compra → USDT recomprados → Comisión de la plataforma → Capital final → Ganancia neta*, calculada en vivo, con el equilibrio de cada tasa y la diferencia mínima venta−recompra (con el cupo actual y agotado). Un panel indica qué comparte con «Mi configuración» (🔗) y qué es solo de la pestaña (✎). |
 | **? Ayuda** | Cómo usarlo, significado de los colores y glosario (ask, bid, spread, slippage, 4x1000, UVT…). |
 
 El botón **▶ Calcular (F5)** está siempre arriba a la derecha. Si cambia un dato sin recalcular,
@@ -72,11 +73,11 @@ prompts/                   prompts de cada fase (solo referencia)
 | `simulador/graficos.py` | Gráficos en `tkinter.Canvas`: barras +/−, líneas, barras apiladas y cascada, con ejes, grilla, miles en COP, leyenda, tooltips y redibujado al redimensionar. |
 | `simulador/exportar.py` | Exportación a CSV (`;`, coma decimal, para Excel en español) y resumen Markdown. |
 | `simulador/interfaz/app.py` | Ventana principal: encabezado con «Calcular», aviso de cambios sin calcular, pestañas y barra de estado. |
-| `simulador/interfaz/pestana_*.py` | Una pestaña por archivo: `inicio` (Inicio y Ayuda), `config`, `mercado`, `operaciones`, `resultados`, `graficos`. |
+| `simulador/interfaz/pestana_*.py` | Una pestaña por archivo: `inicio` (Inicio y Ayuda), `config`, `mercado`, `operaciones`, `resultados`, `graficos`, `maker`. |
 | `simulador/interfaz/textos.py` | Textos en lenguaje sencillo: nombres y ayudas de cada parámetro, grupos, perfiles y glosario. |
 | `simulador/interfaz/comun.py` | Estilo visual, números en formato colombiano, globos de ayuda «?» y tarjetas. |
 | `simulador/interfaz/smoke.py` | Prueba automática de la interfaz (`--smoke`). |
-| `pruebas/tests_motor.py` | Pruebas `unittest` (casos A a G de la tabla 5.3, verificación a mano, tope exento). |
+| `pruebas/tests_motor.py` | Pruebas `unittest` (casos A a G de la tabla 5.3, verificación a mano, 4x1000 exacto con cupo parcial, aviso y margen con el cupo agotado, red interna/blockchain, maker con cupo y red). |
 | `pruebas/tests_api.py` | Pruebas del parseo y los cálculos P2P con respuestas simuladas (0 anuncios, JSON inválido, error de red, respaldo de identificador, límite de frecuencia). |
 | `herramientas/compilar_exe.ps1` | Genera `ejecutable/SimuladorUSDT.exe` con PyInstaller (sin dejar archivos temporales en la carpeta). |
 | `SimuladorUSDT.exe` (en Releases) | Ejecutable de Windows. |
@@ -96,7 +97,8 @@ Al aplicarlo:
   fijo de venta. Por defecto el costo es 0 (tarifa oficial de Daviplata: retiros $0 ilimitados); el
   «4 gratis y luego 2.000 + IVA = 2.380» venía de un borrador contradicho, por eso se marca CONTRADICTORIO.
 - **4x1000:** solo en el débito de la compra (`gmf_entrada_activo`), sobre lo que exceda el cupo exento;
-  el crédito de la venta no lo causa (`gmf_salida_activo` = no, ESTIMACIÓN). Selector **«Cuenta desde la
+  el crédito de la venta no lo causa (`gmf_salida_activo` = no, ESTIMACIÓN).
+- **Red:** `usa_red_usdt` = no (todo ocurre dentro de Binance P2P: costo de red 0). Selector **«Cuenta desde la
   que sale el dinero»**: Daviplata 65 UVT (3.404.310 COP), Davivienda marcada exenta 350 UVT
   (18.330.900) o Davivienda no marcada 0 UVT; ajusta `gmf_exento_uvt` (también sirve con otros perfiles).
 - **Tope de Daviplata:** `tope_movimientos_uvt` = 210,5 UVT = 11.024.727 COP/mes (saldo, débitos y
@@ -113,7 +115,7 @@ debita); si alterna cuentas o hace saltos Davivienda → Daviplata, cada débito
 la app no lo modela por separado. El tope de 210,5 UVT se aplica a todas las operaciones (ponga 0 si
 nada pasa por Daviplata). No se modelan los topes por operación (p. ej. 3.000.000 por Bre-B) ni
 diarios, ni el límite de 20 transacciones diarias de Davivienda, ni el costo ACH según plan. Se
-conservan red 1 USDT y slippage 3 COP de los valores generales (editables).
+conserva el slippage de 3 COP de los valores generales (editable); la red queda apagada (interna).
 
 ## Precios P2P (Binance)
 
@@ -178,25 +180,68 @@ R = Q·Ps(1−cs) − Fs             N = R(1−g_out)        Neto = N − C
 Ps_min = (C(1+m)/(1−g_out) + Fs) / ((1−cs)·Q)
 ```
 
-`Pb` = precio de compra + slippage; `Ps` = precio de venta − slippage. El 4x1000 se cobra solo
-sobre la parte que excede el cupo exento restante (350 UVT × 52.374 = 18.330.900 COP en 2026):
-`g = 0,004 × max(0, monto − restante) / monto`. Las pruebas reproducen, para C = 5.000.000 y
-Pb = 3.463: `Ps_min` = 3.490,82 (4x1000 en la entrada y la salida), 3.493,24 (+1 USDT de red) y
-3.500,24 (+0,1 % de comisión por lado).
+`Pb` = precio de compra + slippage; `Ps` = precio de venta − slippage; `Fn` = costo de red en USDT
+(0 salvo que active «Mover USDT por la blockchain»).
+
+**4x1000 exacto (solo débitos).** Recibir dinero (el pago de la venta, cualquier abono) nunca paga.
+Sobre un débito de `X` COP transferidos con un cupo exento restante `r`:
+
+```
+GMF = 0,004 · max(0, X − r)      sale de la cuenta C = X + GMF      el cupo consume X (no el GMF)
+X   = C                         si C ≤ r       (inversa: monto_desde_debito)
+X   = (C + 0,004·r) / 1,004     si C > r
+```
+
+- **Pagar la compra:** `C` es lo que sale (incluye el GMF); `X` llega al vendedor y
+  `g_in = GMF/X`, así `C/(1+g_in) = X` y las fórmulas del informe no cambian.
+- **Retirar lo vendido** (solo si `gmf_salida_activo`): se transfieren los `R` COP (`X = R`) y el banco
+  debita además `GMF = 0,004·max(0, R − r)`; el neto es `N = R − GMF = R(1 − g_out)`.
+- Con el cupo agotado (`r = 0`) es exactamente el modelo del informe; con cupo parcial cambian unos
+  pesos: si salen C = 5.000.000 con r = 3.330.900, el GMF exacto es 6.649,80 COP (antes 6.667,50).
+
+Cupo mensual exento: cuenta de ahorros marcada 350 UVT × 52.374 = 18.330.900 COP; depósito de bajo
+monto (Daviplata) 65 UVT = 3.404.310 COP. Las pruebas reproducen, para C = 5.000.000 y Pb = 3.463:
+`Ps_min` = 3.490,82 (4x1000 en la entrada y la salida), 3.493,24 (+1 USDT de red) y 3.500,24 (+0,1 %
+de comisión por lado).
+
+**Margen mínimo con el cupo agotado.** Cada operación calcula también el precio de venta mínimo si el
+4x1000 se cobrara completo (`g_in = 0,004`; `g_out = 0,004` solo si retira), con las mismas
+comisiones, fijos, red y slippage. Sin costos extra es `factor_equilibrio − 1`: ≈ 0,40 % con solo la
+compra gravada y ≈ 0,80 % con compra y retiro. Si el cupo ya estaba agotado al iniciar o se agota en
+la operación #N, Mis operaciones, Resultados y las conclusiones muestran el mismo aviso
+(`aviso_cupo_gmf`) con ese porcentaje y su equivalente en COP por USDT.
+
+**Red interna vs blockchain.** `usa_red_usdt` (por defecto **no**): comprar y vender dentro de
+Binance P2P no mueve USDT por la blockchain, así que el costo de red es 0. Actívelo si retira o envía
+USDT a otra billetera o plataforma; entonces se resta `fijo_red_usdt` (≈ 1 USDT en TRC20) por
+operación.
 
 ## Ciclo maker (pestaña 6)
 
 ```
-COP recibidos    = Capital · Tasa venta
-4x1000           = COP recibidos − COP recibidos / 1,004      (débito de la recompra)
-USDT recomprados = (COP recibidos − 4x1000) / Tasa compra
-Comisión         = USDT recomprados · 0,4 %                  (cobro de la plataforma)
-Capital final    = USDT recomprados − Comisión
+COP recibidos    = Capital · Tasa venta                       (crédito: no paga 4x1000)
+X, 4x1000        = monto_desde_debito(COP recibidos, cupo, h) (recomprar es el débito)
+USDT recomprados = X / Tasa compra                            (X = pesos que recibe el vendedor)
+Comisión         = USDT recomprados · 0,4 %                  (comisión de la plataforma)
+Capital final    = USDT recomprados − Comisión − red          (red solo si mueve por blockchain)
 Ganancia neta    = Capital final − Capital inicial
 ```
 
-Los dos 0,4 % son editables. No se pierde mientras `Tasa compra ≤ Tasa venta · 0,996 / 1,004`.
-El 4x1000 del maker es plano (no descuenta el cupo exento de «Mi configuración»).
+**Qué comparte con «Mi configuración».** La casilla «Usar 4x1000, UVT, cupo exento y dinero ya movido
+de «Mi configuración»» (activa por defecto) lee en vivo la tarifa del 4x1000 (0 si «4x1000 al pagar la
+compra» está desmarcado) y el cupo que queda, `max(0, UVT·cupo − dinero ya salido)`; el campo del
+4x1000 queda de solo lectura. Desactivada, el 4x1000 es editable y se asume el cupo agotado. La casilla
+«Mover USDT por blockchain» es la misma de «Mi configuración». Son solo de la pestaña: capital, tasas y
+comisión de la plataforma (0,4 % por defecto; hay un botón para copiar la comisión de compra).
+
+**Equilibrios exactos** (`X` depende solo de los COP recibidos): `Tasa compra máx = X(1−g)/(Capital +
+red)`; para la venta mínima `Xreq = Tasa compra·(Capital + red)/(1−g)`, `COP mín = Xreq` si cabe en el
+cupo y si no `Xreq(1+h) − h·cupo`, y `Tasa venta mín = COP mín / Capital`. Con cupo 0 y red 0 son
+`Tasa venta·0,996/1,004` y `Tasa compra·1,004/0,996`. La diferencia mínima venta−recompra para no
+perder es `1 − Tasa compra máx / Tasa venta` (se muestra con el cupo actual y con el cupo agotado).
+Se calcula sin redondeos; al mostrar, COP recibidos y pagados se redondean a pesos y el 4x1000 mostrado
+es su diferencia, así «recibidos = pagados + 4x1000» siempre cuadra. No incluye slippage ni la
+comisión del exchange spot.
 
 ## Supuestos
 
@@ -206,8 +251,10 @@ El 4x1000 del maker es plano (no descuenta el cupo exento de «Mi configuración
   e incluyen operaciones que ganan, que pierden y una cercana al equilibrio.
 - Los precios que se ingresan son **cotizados**; la app aplica el slippage de la pestaña Mi configuración.
 - Un monto en USDT se convierte a COP al precio de compra cotizado.
-- Valores por defecto de la sección 6: P2P sin comisión, 1 USDT de red, slippage de 3 COP,
-  4x1000 en la entrada (con cupo exento) y no en la salida (ciclo reinvertido).
+- Valores por defecto de la sección 6: P2P sin comisión, slippage de 3 COP, 4x1000 en la entrada
+  (con cupo exento) y no en la salida (ciclo reinvertido). El costo de red (1 USDT) solo se cobra si
+  activa «Mover USDT por la blockchain» (por defecto la operación es interna). La operación #10 del
+  ejemplo vende a 3.475 (antes 3.479) para seguir cerca del equilibrio sin costo de red.
 - Veredicto **EQUILIBRIO** si |venta − equilibrio| ≤ 2 COP (tolerancia propia de la app, editable).
 - Con el 4x1000 de salida activo, el equilibrio usa la tasa efectiva que regiría en ese punto.
 - El punto de equilibrio y el precio máximo de compra se muestran como precios **cotizados**
@@ -220,4 +267,7 @@ El 4x1000 del maker es plano (no descuenta el cupo exento de «Mi configuración
 - Las referencias (Binance spot, TRM, CoinGecko, er-api) **no** son el precio P2P; quedan solo como
   referencia. El bloque P2P usa un endpoint **interno y no oficial** (ver «Precios P2P»).
 - No modela impuesto de renta ni ganancia ocasional, ni bloqueos bancarios por alta rotación.
+- Un solo mes y una sola cuenta por simulación (un cupo exento); «Seguir el mes con lo acumulado»
+  ayuda a encadenar días, pero no separa cuentas. La red es global (todas las operaciones o ninguna),
+  no por operación.
 - La aplicación del 4x1000 a operaciones P2P de cripto es una interpretación (sección 7 del informe).

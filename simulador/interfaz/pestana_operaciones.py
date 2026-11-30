@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 from .. import motor
 from ..motor import Operacion, fmt_cop, fmt_num, fmt_pct
-from .comun import (AMBAR, BLANCO, COLOR_VEREDICTO, FONDO, FUENTE, GRIS, TEXTO_VEREDICTO, icono_ayuda,
-                    leer_numero, num_a_texto)
+from .comun import (AMBAR, BLANCO, COLOR_VEREDICTO, FONDO, FUENTE, GRIS, ROJO, TEXTO_VEREDICTO,
+                    icono_ayuda, leer_numero, num_a_texto)
 
 COLUMNAS = (
     ("#", "", 3),
@@ -75,20 +75,39 @@ class OperacionesMixin:
         ttk.Button(bot, text="▶ Calcular (F5)", style="Accion.TButton", command=self.analizar).pack(side="left")
         ttk.Button(bot, text="Cargar ejemplo", command=self.cargar_ejemplo).pack(side="left", padx=8)
         ttk.Button(bot, text="Borrar resultados", command=self._limpiar_resultados_ops).pack(side="left")
+        ttk.Checkbutton(bot, variable=self.vars_param["usa_red_usdt"],
+                        text="Mover USDT por blockchain (costo de red)").pack(side="left", padx=(16, 4))
+        self.var_red_ops = tk.StringVar()
+        ttk.Label(bot, textvariable=self.var_red_ops, style="Nota.TLabel").pack(side="left")
         self.var_total_ops = tk.StringVar()
         ttk.Label(bot, textvariable=self.var_total_ops, style="Seccion.TLabel").pack(side="right")
 
         self.var_origen_precios = tk.StringVar(value="")
         ttk.Label(tab, textvariable=self.var_origen_precios, style="Adv.TLabel", wraplength=1150,
                   justify="left").pack(fill="x", pady=(8, 0))
+        self.var_aviso_cupo = tk.StringVar(value="")
+        tk.Label(tab, textvariable=self.var_aviso_cupo, foreground=ROJO, background=FONDO, wraplength=1150,
+                 justify="left", font=(FUENTE, 9, "bold")).pack(fill="x")
         self.var_aviso_tope = tk.StringVar(value="")
         tk.Label(tab, textvariable=self.var_aviso_tope, foreground=AMBAR, background=FONDO, wraplength=1150,
                  justify="left", font=(FUENTE, 9, "bold")).pack(fill="x")
         ttk.Label(tab, style="Nota.TLabel", wraplength=1150, justify="left", text=(
             "El ejemplo usa precios reales de nov-2026 (3.450 a 3.650 COP): rebotes que ganan, compras en un "
-            "pico que pierden, una compra y venta inmediata (pierde), operaciones que agotan el cupo libre "
-            "de 4x1000 y la #10, que queda casi igual.")).pack(fill="x", pady=(6, 0))
+            "pico que pierden, una compra y venta inmediata (pierde), operaciones que agotan el cupo exento "
+            "de 4x1000 y la #10, que queda casi igual (sin costo de red).")).pack(fill="x", pady=(6, 0))
+        self._actualizar_red_ops()
         self.cargar_ejemplo()
+
+    def _actualizar_red_ops(self):
+        """Etiqueta junto a «Calcular»: si se cobra o no el costo de red."""
+        if not self.vars_param["usa_red_usdt"].get():
+            self.var_red_ops.set("Red USDT: no se cobra (operación interna)")
+            return
+        try:
+            red = leer_numero(self.vars_param["fijo_red_usdt"].get(), "Costo de red")
+            self.var_red_ops.set(f"Red USDT: {fmt_num(red, 2).rstrip('0').rstrip(',')} USDT por operación")
+        except ValueError:
+            self.var_red_ops.set("Red USDT: revise el costo de red en «Mi configuración»")
 
     def cargar_ejemplo(self):
         """Carga las 10 operaciones de ejemplo de ``motor.operaciones_ejemplo``."""
@@ -106,6 +125,7 @@ class OperacionesMixin:
                 lab.configure(text="")
         self.var_total_ops.set("")
         self.var_aviso_tope.set("")
+        self.var_aviso_cupo.set("")
 
     def leer_operaciones(self) -> list[Operacion]:
         """Lee las filas con datos (las completamente vacías se omiten).
@@ -151,3 +171,4 @@ class OperacionesMixin:
         self.var_total_ops.set(f"Total: {fmt_cop(res.neto_total, signo=True)} "
                                f"({fmt_pct(res.neto_pct_total, 3, True)})")
         self.var_aviso_tope.set(motor.aviso_tope_movimientos(res))
+        self.var_aviso_cupo.set(motor.aviso_cupo_gmf(res, self.params_usados))
