@@ -138,6 +138,33 @@ class SmokeMixin:
         return (f"perfil Davivienda + Daviplata: cupos 350/0/65 UVT ok, tope 210,5 UVT superado en la "
                 f"op. #{res.tope_movimientos_superado_en}, estados ⚠ ok, P2P Daviplata simulado ok")
 
+    def _smoke_pocas_operaciones(self) -> str:
+        """Se puede calcular con menos de 10 filas: las vacías se ignoran y no dejan resultados viejos."""
+        self.cargar_ejemplo()
+        assert self.analizar() and len(self.resultados) == self.N_OPERACIONES
+        for fila in self.filas_op[5:]:
+            fila.compra.set(""), fila.venta.set(""), fila.monto.set("")
+        assert self.analizar(), "no calcula con 5 filas"
+        assert len(self.resultados) == 5 and self.resumen.n_gana + self.resumen.n_pierde + self.resumen.n_equilibrio == 5
+        assert all(lab.cget("text") == "" for f in self.filas_op[5:] for lab in f.etiquetas), "quedan resultados viejos"
+        assert self.filas_op[0].etiquetas[0].cget("text") != ""
+        self.filas_op[6].compra.set("3.500")  # fila a medias: debe avisar
+        try:
+            self.analizar()
+            raise AssertionError("una fila incompleta debía fallar")
+        except RuntimeError:
+            pass
+        for fila in self.filas_op:
+            fila.compra.set(""), fila.venta.set(""), fila.monto.set("")
+        try:
+            self.analizar()
+            raise AssertionError("sin operaciones debía fallar")
+        except RuntimeError:
+            pass
+        self.cargar_ejemplo()
+        assert self.analizar()
+        return "menos de 10 operaciones: 5 filas ok, fila incompleta y tabla vacía avisan"
+
     def _smoke_maker(self) -> str:
         """Pestaña maker en COP: cálculo en vivo, plataforma + 4x1000, tarjetas y datos incompletos."""
         self.var_mk_capital.set("200")
@@ -249,6 +276,7 @@ class SmokeMixin:
             with open(md_ruta, encoding="utf-8") as f:
                 assert "## Conclusiones" in f.read()
         informe.append("exportación CSV y .md: ok")
+        informe.append(self._smoke_pocas_operaciones())
         informe.append(self._smoke_maker())
 
         if self.errores_callback:

@@ -251,7 +251,7 @@ class MercadoMixin:
         ttk.Label(usar, text="Precio").pack(side="left")
         ttk.Combobox(usar, textvariable=self.var_p2p_tipo, state="readonly", width=16,
                      values=("Mejor precio", f"Mediana top {api.N_MEDIANA}")).pack(side="left", padx=(4, 12))
-        ttk.Radiobutton(usar, text=f"En las {self.N_OPERACIONES} operaciones", value="todas",
+        ttk.Radiobutton(usar, text="En todas mis operaciones", value="todas",
                         variable=self.var_p2p_destino).pack(side="left")
         ttk.Radiobutton(usar, text="Solo en las filas", value="filas",
                         variable=self.var_p2p_destino).pack(side="left", padx=(10, 2))
@@ -394,8 +394,12 @@ class MercadoMixin:
         pc = r.compra.mediana if mediana else r.compra.mejor
         pv = r.venta.mediana if mediana else r.venta.mejor
         try:
-            filas = (list(range(self.N_OPERACIONES)) if self.var_p2p_destino.get() == "todas"
-                     else parsear_filas(self.var_p2p_filas.get(), self.N_OPERACIONES))
+            if self.var_p2p_destino.get() == "todas":
+                # Solo las filas que el usuario usa (con monto); si ninguna lo tiene, todas.
+                filas = [i for i, f in enumerate(self.filas_op) if f.monto.get().strip()] \
+                    or list(range(self.N_OPERACIONES))
+            else:
+                filas = parsear_filas(self.var_p2p_filas.get(), self.N_OPERACIONES)
         except ValueError as e:
             self._error("Filas inválidas", str(e))
             return None

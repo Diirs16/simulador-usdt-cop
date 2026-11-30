@@ -32,8 +32,10 @@ class OperacionesMixin:
         tab = ttk.Frame(self.nb, padding=(14, 12))
         self.nb.add(tab, text="3 · Mis operaciones")
         self.tab_operaciones = tab
-        ttk.Label(tab, text=f"Sus {self.N_OPERACIONES} operaciones", style="Seccion.TLabel").pack(anchor="w")
+        ttk.Label(tab, text=f"Sus operaciones (hasta {self.N_OPERACIONES} al día)",
+                  style="Seccion.TLabel").pack(anchor="w")
         ttk.Label(tab, style="Subtitulo.TLabel", wraplength=1150, justify="left", text=(
+            "Use solo las filas que necesite: las que deje vacías se ignoran (si hace 3 o 5 al día, llene 3 o 5). "
             "Cada fila es una operación: compra USDT a un precio y después los vende a otro. Escriba sus "
             "precios (o cópielos desde «Precios del mercado») y pulse «Calcular». Los costos se aplican según "
             "«Mi configuración» y las filas se procesan en orden para llevar la cuenta del 4x1000 del mes."
@@ -106,9 +108,15 @@ class OperacionesMixin:
         self.var_aviso_tope.set("")
 
     def leer_operaciones(self) -> list[Operacion]:
-        """Lee las 10 filas. Lanza ``ValueError`` indicando la fila con problemas."""
+        """Lee las filas con datos (las completamente vacías se omiten).
+
+        Lanza ``ValueError`` indicando la fila con problemas, o si no hay ninguna operación.
+        """
         ops, errores = [], []
+        self.filas_usadas = []
         for i, fila in enumerate(self.filas_op, start=1):
+            if not (fila.compra.get().strip() or fila.venta.get().strip() or fila.monto.get().strip()):
+                continue
             try:
                 op = Operacion(leer_numero(fila.compra.get(), f"Fila {i}, «Compro a»"),
                                leer_numero(fila.venta.get(), f"Fila {i}, «Vendo a»"),
@@ -117,14 +125,22 @@ class OperacionesMixin:
                 if min(op.precio_compra, op.precio_venta, op.monto) <= 0:
                     raise ValueError(f"Fila {i}: precios y monto deben ser mayores que 0.")
                 ops.append(op)
+                self.filas_usadas.append(fila)
             except ValueError as e:
                 errores.append(str(e))
         if errores:
             raise ValueError("\n".join(errores))
+        if not ops:
+            raise ValueError("Escriba al menos una operación (precio de compra, de venta y monto).")
         return ops
 
     def _mostrar_en_operaciones(self):
-        for fila, r in zip(self.filas_op, self.resultados):
+        usadas = {id(f) for f in self.filas_usadas}
+        for fila in self.filas_op:  # las filas vacías no deben conservar resultados viejos
+            if id(fila) not in usadas:
+                for lab in fila.etiquetas:
+                    lab.configure(text="")
+        for fila, r in zip(self.filas_usadas, self.resultados):
             color = COLOR_VEREDICTO[r.veredicto]
             textos = (fmt_cop(r.neto_cop, signo=True), fmt_pct(r.neto_pct, 2, True), fmt_num(r.ps_min, 2),
                       f"{'+' if r.margen_equilibrio > 0 else ''}{fmt_num(r.margen_equilibrio, 2)}",
