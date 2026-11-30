@@ -423,6 +423,45 @@ class TestCliente(Base):
         self.assertEqual(c.saldo("ETH").total, 0.0)
         self.sin_secretos(repr(c))
 
+    def test_reloj_adelantado_se_sincroniza_y_reintenta(self):
+        servidor_ms = 1_700_000_000_123 - 1_400  # el equipo va 1,4 s adelantado
+        normal = TransporteFalso()
+        peticiones = []
+
+        def transporte(url, cabeceras, timeout):
+            peticiones.append((url, dict(cabeceras)))
+            partes = urllib.parse.urlsplit(url)
+            if partes.path == bp.RUTA_HORA:
+                return json.dumps({"serverTime": servidor_ms}).encode()
+            ts = int(dict(urllib.parse.parse_qsl(partes.query))["timestamp"])
+            if ts > servidor_ms + 1000:
+                raise bp.ErrorConsulta(bp._mensaje_http(400, json.dumps(
+                    {"code": -1021, "msg": "Timestamp for this request was 1000ms ahead"}).encode()))
+            return normal(url, cabeceras, timeout)
+
+        c = self.cliente(transporte)
+        self.assertTrue(c.verificar_permisos().solo_lectura)
+        self.assertEqual(c.desfase_ms, -1_400)
+        rutas = [urllib.parse.urlsplit(u).path for u, _ in peticiones]
+        self.assertEqual(rutas, [bp.RUTA_RESTRICCIONES, bp.RUTA_HORA, bp.RUTA_RESTRICCIONES])
+        self.assertNotIn("X-MBX-APIKEY", peticiones[1][1])  # la hora es pública: sin clave
+        c.saldo("USDT")
+        self.assertEqual(len(peticiones), 4)  # ya sincronizado: no vuelve a pedir la hora
+
+    def test_desfase_persistente_no_reintenta_en_bucle(self):
+        error = bp.ErrorConsulta("HTTP 400: x (Binance code=-1021: ahead)")
+        llamadas = []
+
+        def transporte(url, cabeceras, timeout):
+            llamadas.append(urllib.parse.urlsplit(url).path)
+            if urllib.parse.urlsplit(url).path == bp.RUTA_HORA:
+                return b'{"serverTime": 1700000000000}'
+            raise error
+
+        with self.assertRaises(bp.ErrorConsulta):
+            self.cliente(transporte).verificar_permisos()
+        self.assertEqual(llamadas, [bp.RUTA_RESTRICCIONES, bp.RUTA_HORA, bp.RUTA_RESTRICCIONES])
+
     def test_rechaza_trading_y_retiros(self):
         for campo in bp.PERMISOS_PROHIBIDOS + ("enablePermisoNuevoDesconocido",):
             t = TransporteFalso(dict(PERMISOS_LECTURA, **{campo: True}))
@@ -652,6 +691,14 @@ class TestScript(Base):
         self.assertEqual(indicaciones, ["API Key: ", "Secret Key: "])
         self.sin_secretos(salida, self.almacen.clave.decode())
         self.assertEqual(self.cargar().api_secret, self.secret)
+
+    def test_pegado_doble_se_corrige(self):
+        codigo, salida, _ = self.ejecutar(respuestas=(self.key * 2, " " + self.secret * 2 + " "))
+        self.assertEqual(codigo, 0, salida)
+        self.assertIn("se pegó dos veces", salida)
+        self.sin_secretos(salida)
+        c = self.cargar()
+        self.assertEqual((c.api_key, c.api_secret), (self.key, self.secret))
 
     def test_rechaza_sin_terminal(self):
         codigo, salida, indicaciones = self.ejecutar(terminal=False)

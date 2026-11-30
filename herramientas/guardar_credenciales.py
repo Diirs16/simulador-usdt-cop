@@ -29,6 +29,20 @@ def _parser():
     return p
 
 
+def _quitar_pegado_doble(valor):
+    """En la terminal de Windows, pegar en una entrada oculta a veces duplica el texto.
+
+    Si el valor son dos mitades idénticas (p. ej. 128 caracteres = 64 + 64), devuelve una sola.
+    """
+    if not isinstance(valor, str):
+        return valor, False
+    valor = valor.strip()
+    mitad = len(valor) // 2
+    if mitad >= 16 and len(valor) % 2 == 0 and valor[:mitad] == valor[mitad:]:
+        return valor[:mitad], True
+    return valor, False
+
+
 def _ejecutar(args, pedir, es_terminal, ruta, almacen, salida) -> int:
     def decir(texto):
         print(cr.sanitizar(texto), file=salida)
@@ -56,6 +70,10 @@ def _ejecutar(args, pedir, es_terminal, ruta, almacen, salida) -> int:
     except (KeyboardInterrupt, EOFError):
         decir("\nCancelado; no se guardó nada.")
         return 130
+    api_key, doble_key = _quitar_pegado_doble(api_key)
+    api_secret, doble_secret = _quitar_pegado_doble(api_secret)
+    if doble_key or doble_secret:
+        decir("Aviso: el valor se pegó dos veces (pasa en la terminal de Windows); se guardó una sola copia.")
     try:
         res = cr.guardar_credenciales(api_key, api_secret, ruta, almacen)
     except cr.ErrorCredenciales as e:

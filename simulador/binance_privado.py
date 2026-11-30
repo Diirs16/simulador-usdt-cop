@@ -32,6 +32,9 @@ from .api import ErrorConsulta
 URL_BASE = "https://api.binance.com"
 RUTA_RESTRICCIONES = "/sapi/v1/account/apiRestrictions"
 RUTA_CUENTA = "/api/v3/account"
+RUTA_HORA = "/api/v3/time"
+#: Binance rechaza con este código si el reloj del equipo va >1 s adelantado o fuera de recvWindow.
+CODIGO_DESFASE_HORA = -1021
 RECV_WINDOW_MS = 5000
 TIMEOUT_S = 8.0
 
@@ -175,15 +178,47 @@ class ClienteBinanceSoloLectura:
         self.timeout = timeout
         self.recv_window_ms = int(recv_window_ms)
         self._reloj = reloj
+        self.desfase_ms = 0  # hora de Binance - hora local; se ajusta si Binance responde -1021
         self.permisos: PermisosClave | None = None
 
     def __repr__(self):
         return f"ClienteBinanceSoloLectura({self._cred!r}, verificada={self.permisos is not None})"
 
+    def sincronizar_hora(self) -> int:
+        """Pide la hora a Binance (consulta pública, sin clave) y guarda el desfase en ms."""
+        cabeceras = {"Accept": "application/json", "User-Agent": "SimuladorUSDT-educativo/1.0"}
+        antes = self._reloj()
+        try:
+            cuerpo = self._transporte(f"{self._url_base}{RUTA_HORA}", cabeceras, self.timeout)
+            hora = json.loads(cuerpo.decode("utf-8"))["serverTime"]
+        except ErrorConsulta:
+            raise
+        except Exception:
+            raise ErrorConsulta("No se pudo obtener la hora de Binance para sincronizar el reloj.") from None
+        if not isinstance(hora, int) or isinstance(hora, bool):
+            raise ErrorConsulta("Hora de Binance con formato inesperado.")
+        despues = self._reloj()
+        self.desfase_ms = hora - int((antes + despues) / 2 * 1000)
+        return self.desfase_ms
+
     def _get_firmado(self, ruta: str, params: dict | None = None):
+        try:
+            return self._get_firmado_una_vez(ruta, params)
+        except ErrorConsulta as e:
+            if f"code={CODIGO_DESFASE_HORA}" not in str(e) or isinstance(e, ErrorPermisosPeligrosos):
+                raise
+            original = e
+        # Reloj del equipo desfasado: se sincroniza con Binance y se reintenta una sola vez.
+        try:
+            self.sincronizar_hora()
+        except ErrorConsulta:
+            raise original from None  # el error de hora original es más útil para el usuario
+        return self._get_firmado_una_vez(ruta, params)
+
+    def _get_firmado_una_vez(self, ruta: str, params: dict | None = None):
         p = dict(params or {})
         p["recvWindow"] = self.recv_window_ms
-        p["timestamp"] = int(self._reloj() * 1000)
+        p["timestamp"] = int(self._reloj() * 1000) + self.desfase_ms
         query = urllib.parse.urlencode(p)
         url = f"{self._url_base}{ruta}?{query}&signature={firmar(self._cred.api_secret, query)}"
         cabeceras = {"X-MBX-APIKEY": self._cred.api_key, "Accept": "application/json",
