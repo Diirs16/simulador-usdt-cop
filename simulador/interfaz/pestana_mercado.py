@@ -6,7 +6,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
-from .. import api, motor
+from .. import api, binance_privado, motor
 from ..motor import Operacion, fmt_cop, fmt_num, fmt_pct
 from .comun import (ROJO, Tarjeta, escribir, icono_ayuda, leer_numero, num_a_texto,
                     parsear_filas, texto_lectura)
@@ -44,6 +44,18 @@ class MercadoMixin:
         self.var_estado_precio = tk.StringVar(
             value="Sin consultar. Usa fuentes públicas sin clave. Sin internet: escriba los precios abajo.")
         ttk.Label(barra, textvariable=self.var_estado_precio, style="Nota.TLabel").pack(side="left", padx=12)
+
+        # Credenciales de Binance (opcional, solo lectura). Al abrir solo se mira si existe el
+        # archivo cifrado: no se descifra ni se usa la red hasta pulsar «Verificar clave».
+        barra_cred = ttk.Frame(tab)
+        barra_cred.pack(fill="x", pady=(6, 0))
+        self._verificando_cred = False
+        self.btn_verificar_cred = ttk.Button(barra_cred, text="Verificar clave",
+                                             command=self.verificar_credenciales)
+        self.btn_verificar_cred.pack(side="left")
+        self.var_estado_cred = tk.StringVar(value=binance_privado.estado_local().texto)
+        ttk.Label(barra_cred, textvariable=self.var_estado_cred, style="Nota.TLabel",
+                  wraplength=1000, justify="left").pack(side="left", padx=12)
 
         tarjetas = ttk.Frame(tab)
         tarjetas.pack(fill="x", pady=10)
@@ -99,6 +111,21 @@ class MercadoMixin:
         self.btn_consultar.state(["disabled"])
         self.var_estado_precio.set("Consultando fuentes públicas...")
         threading.Thread(target=lambda: self._cola.put(("precios", api.consultar_todo())), daemon=True).start()
+
+    def verificar_credenciales(self, **kw):
+        """Verifica permisos (solo lectura) y saldo USDT en un hilo. Nunca muestra la clave."""
+        if self._verificando_cred:
+            return
+        self._verificando_cred = True
+        self.btn_verificar_cred.state(["disabled"])
+        self.var_estado_cred.set("Verificando la clave de Binance (permisos y saldo USDT)...")
+        threading.Thread(target=lambda: self._cola.put(
+            ("credenciales", binance_privado.verificar_configuracion(**kw))), daemon=True).start()
+
+    def _mostrar_credenciales(self, estado: binance_privado.EstadoCredenciales):
+        self._verificando_cred = False
+        self.btn_verificar_cred.state(["!disabled"])
+        self.var_estado_cred.set(estado.texto)
 
     def _mostrar_precios(self, resultados: dict[str, api.Cotizacion]):
         """Llena la tabla de fuentes y precarga compra/venta/TRM si respondieron."""

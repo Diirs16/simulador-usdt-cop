@@ -1,0 +1,4 @@
+# El simulador solo usa la biblioteca estándar. Esto solo se necesita para las credenciales
+# de Binance (opcional): cifrado Fernet y Administrador de credenciales de Windows.
+cryptography>=42
+keyring>=25

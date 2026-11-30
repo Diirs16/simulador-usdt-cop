@@ -5,3 +5,10 @@ dist/
 *.spec
 .venv/
 ejecutable/
+
+# Secretos: nunca al repositorio
+.env
+.env.*
+*.enc
+secretos/
+*.key

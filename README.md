@@ -15,7 +15,8 @@ gráficos propios.
 y haga doble clic. Funciona **sin tener Python instalado** (un solo archivo de ~12 MB; la primera apertura tarda unos segundos). Windows SmartScreen
 puede advertir porque no está firmado: «Más información» → «Ejecutar de todas formas».
 
-**Desde el código** (en esta carpeta, con Python 3.14; no requiere instalar nada):
+**Desde el código** (en esta carpeta, con Python 3.14; no requiere instalar nada salvo para las
+credenciales opcionales de Binance, ver más abajo):
 
 ```powershell
 python -m simulador            # abre la interfaz
@@ -70,6 +71,10 @@ prompts/                   prompts de cada fase (solo referencia)
 |---|---|
 | `simulador/motor.py` | Lógica pura: parámetros (`Parametros`), fórmulas de la sección 5 del informe, operación, simulación secuencial con el cupo exento del 4x1000, formato y conclusiones automáticas. |
 | `simulador/api.py` | Precios de referencia sin claves: Binance `bookTicker` y `ticker/price` (USDT/COP), TRM de datos.gov.co, CoinGecko, open.er-api.com y currency-api (respaldos). Consultas en paralelo con timeout de 6 s; si fallan, se ingresan a mano. Además, anuncios reales de **Binance P2P** (endpoint interno no oficial) y sus cálculos: mejor precio, mediana, profundidad, spread de ida y vuelta y diferencias con spot/TRM. |
+| `simulador/credenciales.py` | Credenciales de Binance cifradas (Fernet + Administrador de credenciales de Windows), objeto enmascarado y sanitización de mensajes. |
+| `simulador/binance_privado.py` | Cliente firmado de solo lectura: verifica permisos (`apiRestrictions`) y consulta el saldo USDT. |
+| `herramientas/guardar_credenciales.py` | Script interactivo para guardar o borrar las credenciales (entrada oculta). |
+| `pruebas/tests_credenciales.py` | Pruebas con claves falsas: cifrado, ausencia de secretos en disco/logs/trazas, permisos, errores 401/timeout/red con servidor local y vectores HMAC. |
 | `simulador/graficos.py` | Gráficos en `tkinter.Canvas`: barras +/−, líneas, barras apiladas y cascada, con ejes, grilla, miles en COP, leyenda, tooltips y redibujado al redimensionar. |
 | `simulador/exportar.py` | Exportación a CSV (`;`, coma decimal, para Excel en español) y resumen Markdown. |
 | `simulador/interfaz/app.py` | Ventana principal: encabezado con «Calcular», aviso de cambios sin calcular, pestañas y barra de estado. |
@@ -171,6 +176,39 @@ observación puntual.
   incluye 4x1000, comisiones ni red: la app los sigue aplicando según Mi configuración.
 - Sin red o si la consulta falla, se muestra el motivo y el **modo manual** sigue igual.
 - `python -m simulador --smoke` prueba el bloque con respuestas simuladas (no usa la red).
+
+## Credenciales de Binance (solo lectura)
+
+Opcional. Nada del simulador las necesita: sin ellas (o si fallan) los precios públicos y el
+ingreso manual funcionan igual. Sirven para verificar una clave de **solo lectura** y consultar el
+saldo USDT spot (`simulador/binance_privado.py`).
+
+1. En Binance → Gestión de API, cree una clave con **solo «Habilitar lectura»** (sin trading, retiros
+   ni transferencias; mejor con restricción de IP).
+2. Instale las dependencias (solo para esta función): `python -m pip install -r requirements.txt`
+   (`cryptography` para cifrar y `keyring` para el Administrador de credenciales de Windows).
+3. En **su propia terminal**, desde la carpeta del proyecto: `python herramientas/guardar_credenciales.py`.
+   Pide la API Key y la Secret Key sin mostrarlas (puede pegarlas) y confirma solo
+   «Credenciales guardadas (key ****1234)».
+4. En la app: **2 · Precios del mercado → «Verificar clave»**. Si la clave tiene permisos de retiro,
+   trading o transferencia, se **rechaza** y no se usa.
+
+**Cómo se guardan.** El archivo `%LOCALAPPDATA%\SimuladorUSDT\secretos\binance.enc` (por usuario,
+**fuera del proyecto y de OneDrive**, con permisos solo para su usuario) contiene solo texto
+cifrado (Fernet). La
+clave maestra que lo abre está en el **Administrador de credenciales de Windows** (vía `keyring`,
+entrada «SimuladorUSDT-Binance»), ligada a su usuario; si `keyring` no está disponible se lee de la
+variable de entorno `SIMULADOR_CLAVE_MAESTRA` (una clave Fernet que usted define). Nunca está en el
+repositorio. `.gitignore` excluye `secretos/`, `*.enc`, `*.key` y `.env`. Los mensajes de error se
+sanitizan (`credenciales.sanitizar`) y la firma o la clave nunca se registran.
+
+> **Otra carpeta:** si quiere guardarlo en otro lugar, defina `SIMULADOR_DIR_SECRETOS` **antes** de
+> guardar (p. ej. `setx SIMULADOR_DIR_SECRETOS "D:\Privado\secretos"` y abra una terminal nueva). No
+> elija una carpeta sincronizada con OneDrive u otra nube. El `.exe` y el código usan la misma ruta.
+
+**Revocar o rotar.** Elimine la clave en Binance (Gestión de API) y cree otra; vuelva a ejecutar
+`python herramientas/guardar_credenciales.py` (sobrescribe el archivo). Para borrarlas de este
+equipo: `python herramientas/guardar_credenciales.py --borrar` (archivo cifrado y clave maestra).
 
 ## Modelo (sección 5 del informe)
 

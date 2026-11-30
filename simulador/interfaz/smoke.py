@@ -266,11 +266,27 @@ class SmokeMixin:
         return (f"maker COP: 200 USDT, ganancia {fmt_num(r.ganancia_neta, 2)} USDT con cupo parcial; enlace con "
                 "«Mi configuración» (cupo, 4x1000, red) en vivo ok")
 
+    def _smoke_credenciales(self) -> str:
+        """Indicador de credenciales sin archivo (carpeta temporal, almacén en memoria, sin red)."""
+        from .. import credenciales
+        with tempfile.TemporaryDirectory() as d:
+            self.verificar_credenciales(ruta=os.path.join(d, "binance.enc"),
+                                        almacen=credenciales.AlmacenMemoria(),
+                                        transporte=lambda *a: (_ for _ in ()).throw(AssertionError("red")))
+            fin = time.monotonic() + 5
+            while self._verificando_cred and time.monotonic() < fin:
+                self.update()
+                time.sleep(0.03)
+        assert not self._verificando_cred, "la verificación de credenciales no terminó"
+        assert "no configuradas" in self.var_estado_cred.get(), self.var_estado_cred.get()
+        return "credenciales: indicador «no configuradas» sin red ok"
+
     def ejecutar_smoke(self) -> list[str]:
         """Recorre la app de punta a punta sin red ni diálogos. Lanza si algo falla."""
         informe = []
         self._procesar()
         informe.append(self._smoke_inicio())
+        informe.append(self._smoke_credenciales())
 
         # Precio de referencia en modo offline + ingreso manual.
         self._mostrar_precios({k: api.Cotizacion(api.NOMBRES_FUENTE[k], False, error="smoke: sin red")

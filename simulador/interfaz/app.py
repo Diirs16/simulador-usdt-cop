@@ -141,6 +141,8 @@ class App(InicioMixin, ConfigMixin, MercadoMixin, OperacionesMixin, ResultadosMi
                     self._mostrar_precios(datos)
                 elif tipo == "p2p":
                     self._mostrar_p2p(datos)
+                elif tipo == "credenciales":
+                    self._mostrar_credenciales(datos)
         except queue.Empty:
             pass
         self.after(150, self._revisar_cola)
