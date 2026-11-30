@@ -138,6 +138,29 @@ class SmokeMixin:
         return (f"perfil Davivienda + Daviplata: cupos 350/0/65 UVT ok, tope 210,5 UVT superado en la "
                 f"op. #{res.tope_movimientos_superado_en}, estados ⚠ ok, P2P Daviplata simulado ok")
 
+    def _smoke_maker(self) -> str:
+        """Pestaña maker en COP: cálculo en vivo, plataforma + 4x1000, tarjetas y datos incompletos."""
+        self.var_mk_capital.set("200")
+        self.var_mk_venta.set("3.500")
+        self.var_mk_compra.set("3.200")
+        self.var_mk_comision.set("0,4")
+        self.var_mk_gmf.set("0,4")
+        r = self.mk_resultado
+        assert r is not None and abs(r.cop_recibidos - 700_000) < 1e-6, "maker: COP recibidos mal"
+        assert abs(r.capital_final - 700_000 / 1.004 / 3200 * 0.996) < 1e-9
+        assert self.mk_celdas[2].cget("text") == "700.000 COP"
+        assert self.mk_celdas[3].cget("text") == "2.789 COP", self.mk_celdas[3].cget("text")
+        assert "USDT" in self.mk_celdas[8].cget("text") and self.tj_mk["ganancia"].valor.startswith("+")
+        assert self.calcular_maker()
+        self.var_mk_compra.set("")
+        assert self.mk_resultado is None and self.mk_celdas[8].cget("text") == "—"
+        self.var_mk_compra.set("3.200")
+        self.var_mk_gmf.set("0")
+        self.vars_param["gmf_tasa_pct"].set("0,4")
+        self._maker_usar_gmf()
+        assert self.mk_resultado is not None and self.mk_resultado.gmf_pct == 0.4
+        return f"maker COP: 200 USDT, ganancia {fmt_num(r.ganancia_neta, 2)} USDT con plataforma + 4x1000 ok"
+
     def ejecutar_smoke(self) -> list[str]:
         """Recorre la app de punta a punta sin red ni diálogos. Lanza si algo falla."""
         informe = []
@@ -226,6 +249,7 @@ class SmokeMixin:
             with open(md_ruta, encoding="utf-8") as f:
                 assert "## Conclusiones" in f.read()
         informe.append("exportación CSV y .md: ok")
+        informe.append(self._smoke_maker())
 
         if self.errores_callback:
             raise RuntimeError("Errores en callbacks de Tk:\n" + "\n".join(self.errores_callback))

@@ -659,6 +659,73 @@ def simular(operaciones: list[Operacion], p: Parametros) -> tuple[list[Resultado
 
 
 # ---------------------------------------------------------------------------
+# Ciclo como maker: vender USDT primero por COP y recomprarlos más barato
+# ---------------------------------------------------------------------------
+
+@dataclass
+class ResultadoMaker:
+    """Resultado del ciclo vender -> recomprar. Los montos de capital están en USDT."""
+
+    capital_inicial: float       # USDT que se ponen a la venta
+    tasa_venta: float            # COP por USDT al que se vende
+    cop_recibidos: float         # COP recibidos: capital_inicial * tasa_venta
+    gmf_pct: float               # 4x1000 en porcentaje (0,4)
+    gmf_cop: float               # 4x1000 sobre el débito de COP de la recompra
+    tasa_compra: float           # COP por USDT al que se recompra
+    usdt_recomprados: float      # (cop_recibidos - gmf_cop) / tasa_compra
+    comision_pct: float          # cobro de la plataforma en porcentaje (0,4)
+    comision: float              # usdt_recomprados * comision_pct / 100
+    capital_final: float         # usdt_recomprados - comision
+    ganancia_neta: float         # capital_final - capital_inicial
+    ganancia_pct: float          # fracción sobre el capital inicial
+    tasa_compra_max: float       # recompra más cara con la que no se pierde
+    tasa_venta_min: float        # venta más barata con la que no se pierde
+    veredicto: str               # GANA / PIERDE / EQUILIBRIO
+
+
+def calcular_maker(capital_usdt: float, tasa_venta: float, tasa_compra: float,
+                   comision_pct: float = 0.4, gmf_pct: float = 0.4) -> ResultadoMaker:
+    """Ciclo como maker: se venden USDT por COP y se recompran más barato.
+
+        COP recibidos    = Capital * Tasa venta
+        4x1000           = COP recibidos - COP recibidos / (1 + 4x1000)   (débito de la recompra)
+        USDT recomprados = (COP recibidos - 4x1000) / Tasa compra
+        Comisión         = USDT recomprados * cobro de la plataforma (0,4 %)
+        Capital final    = USDT recomprados - Comisión
+        Ganancia neta    = Capital final - Capital inicial
+
+    Con plataforma ``g`` y 4x1000 ``h``: no se pierde mientras
+    ``Tasa compra <= Tasa venta * (1 - g) / (1 + h)``. Si ``gmf_pct`` es 0 se obtiene la
+    fórmula sin 4x1000. El 4x1000 es plano (no descuenta el cupo exento mensual).
+    """
+    if capital_usdt <= 0 or tasa_venta <= 0 or tasa_compra <= 0:
+        raise ValueError("Capital y tasas deben ser mayores que 0.")
+    if not 0 <= comision_pct < 100 or not 0 <= gmf_pct < 100:
+        raise ValueError("Las comisiones deben estar entre 0 y 100 %.")
+    g, h = comision_pct / 100.0, gmf_pct / 100.0
+    cop = capital_usdt * tasa_venta
+    cop_netos = cop / (1 + h)
+    recomprados = cop_netos / tasa_compra
+    comision = recomprados * g
+    final = recomprados - comision
+    ganancia = final - capital_usdt
+    if abs(ganancia) < 5e-9 * capital_usdt:
+        veredicto = "EQUILIBRIO"
+    else:
+        veredicto = "GANA" if ganancia > 0 else "PIERDE"
+    return ResultadoMaker(
+        capital_inicial=capital_usdt, tasa_venta=tasa_venta, cop_recibidos=cop,
+        gmf_pct=gmf_pct, gmf_cop=cop - cop_netos,
+        tasa_compra=tasa_compra, usdt_recomprados=recomprados, comision_pct=comision_pct,
+        comision=comision, capital_final=final, ganancia_neta=ganancia,
+        ganancia_pct=ganancia / capital_usdt,
+        tasa_compra_max=tasa_venta * (1 - g) / (1 + h),
+        tasa_venta_min=tasa_compra * (1 + h) / (1 - g),
+        veredicto=veredicto,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Formato y conclusiones
 # ---------------------------------------------------------------------------
 

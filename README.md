@@ -41,6 +41,7 @@ La ventana abre con 10 operaciones de ejemplo **ya calculadas**. Las pestañas s
 | **3 · Mis operaciones** | Las 10 filas: *Compro a*, *Vendo a*, *¿Cuánto?* (COP o USDT). Al calcular muestra *Gano / pierdo*, *%*, *Vender mínimo a* (punto de equilibrio), *Margen* y *Resultado*. |
 | **4 · Resultados** | Tarjetas de resumen, tabla de operaciones (clic = detalle línea por línea a la derecha), conclusiones automáticas e informe completo. Botones para guardar en CSV (Excel) y Markdown. |
 | **5 · Gráficos** | Ganancia por operación, precios contra el mínimo, costos por operación y cascada total (con tooltips). |
+| **6 · Maker (COP)** | Ciclo inverso como maker, en pesos: vende USDT a una tasa, recibe COP y recompra USDT a otra. Tabla *Capital inicial → Tasa venta → COP recibidos → 4x1000 → Tasa compra → USDT recomprados → Comisión plataforma → Capital final → Ganancia neta*, calculada en vivo, con el equilibrio de cada tasa. |
 | **? Ayuda** | Cómo usarlo, significado de los colores y glosario (ask, bid, spread, slippage, 4x1000, UVT…). |
 
 El botón **▶ Calcular (F5)** está siempre arriba a la derecha. Si cambia un dato sin recalcular,
@@ -182,6 +183,20 @@ sobre la parte que excede el cupo exento restante (350 UVT × 52.374 = 18.330.90
 `g = 0,004 × max(0, monto − restante) / monto`. Las pruebas reproducen, para C = 5.000.000 y
 Pb = 3.463: `Ps_min` = 3.490,82 (4x1000 en la entrada y la salida), 3.493,24 (+1 USDT de red) y
 3.500,24 (+0,1 % de comisión por lado).
+
+## Ciclo maker (pestaña 6)
+
+```
+COP recibidos    = Capital · Tasa venta
+4x1000           = COP recibidos − COP recibidos / 1,004      (débito de la recompra)
+USDT recomprados = (COP recibidos − 4x1000) / Tasa compra
+Comisión         = USDT recomprados · 0,4 %                  (cobro de la plataforma)
+Capital final    = USDT recomprados − Comisión
+Ganancia neta    = Capital final − Capital inicial
+```
+
+Los dos 0,4 % son editables. No se pierde mientras `Tasa compra ≤ Tasa venta · 0,996 / 1,004`.
+El 4x1000 del maker es plano (no descuenta el cupo exento de «Mi configuración»).
 
 ## Supuestos
 

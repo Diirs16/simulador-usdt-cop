@@ -241,5 +241,39 @@ class TestPerfilDavivienda(unittest.TestCase):
         self.assertTrue(set(est) <= set(motor.PARAM_INFO))
 
 
+class TestMaker(unittest.TestCase):
+    """Ciclo maker: vender USDT por COP y recomprar más barato; plataforma 0,4 % + 4x1000."""
+
+    def test_formula(self):
+        r = motor.calcular_maker(200, 3500, 3200, 0.4, 0.4)
+        self.assertAlmostEqual(r.cop_recibidos, 700_000)
+        self.assertAlmostEqual(r.gmf_cop, 700_000 - 700_000 / 1.004)
+        self.assertAlmostEqual(r.usdt_recomprados, 700_000 / 1.004 / 3200)
+        self.assertAlmostEqual(r.comision, r.usdt_recomprados * 0.004)
+        self.assertAlmostEqual(r.capital_final, r.usdt_recomprados * 0.996)
+        self.assertAlmostEqual(r.ganancia_neta, r.capital_final - 200)
+        self.assertEqual(r.veredicto, "GANA")
+
+    def test_sin_gmf_es_la_formula_de_la_tabla(self):
+        r = motor.calcular_maker(200, 3500, 3200, 0.4, 0.0)
+        self.assertAlmostEqual(r.capital_final, 700_000 / 3200 * 0.996)
+        self.assertEqual(r.gmf_cop, 0.0)
+
+    def test_equilibrio_y_perdida(self):
+        tc = 3500 * 0.996 / 1.004
+        eq = motor.calcular_maker(1000, 3500, tc)
+        self.assertAlmostEqual(eq.ganancia_neta, 0.0, places=9)
+        self.assertEqual(eq.veredicto, "EQUILIBRIO")
+        self.assertAlmostEqual(eq.tasa_compra_max, tc)
+        malo = motor.calcular_maker(1000, 3500, 3600)
+        self.assertAlmostEqual(malo.tasa_venta_min, 3600 * 1.004 / 0.996)
+        self.assertEqual(malo.veredicto, "PIERDE")
+
+    def test_validacion(self):
+        for args in ((0, 1, 1), (1, 0, 1), (1, 1, 0), (1, 1, 1, 100), (1, 1, 1, -1), (1, 1, 1, 0.4, 100)):
+            with self.assertRaises(ValueError):
+                motor.calcular_maker(*args)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -25,6 +25,7 @@ from .comun import configurar_estilos
 from .pestana_config import ConfigMixin
 from .pestana_graficos import GraficosMixin
 from .pestana_inicio import AyudaMixin, InicioMixin
+from .pestana_maker import MakerMixin
 from .pestana_mercado import MercadoMixin
 from .pestana_operaciones import OperacionesMixin
 from .pestana_resultados import ResultadosMixin
@@ -33,7 +34,7 @@ from .textos import AVISO_EDUCATIVO
 
 
 class App(InicioMixin, ConfigMixin, MercadoMixin, OperacionesMixin, ResultadosMixin, GraficosMixin,
-          AyudaMixin, SmokeMixin, tk.Tk):
+          MakerMixin, AyudaMixin, SmokeMixin, tk.Tk):
     """Ventana principal. Cada pestaña vive en su propio módulo (mixins)."""
 
     N_OPERACIONES = 10
@@ -61,6 +62,7 @@ class App(InicioMixin, ConfigMixin, MercadoMixin, OperacionesMixin, ResultadosMi
         self._tab_operaciones()
         self._tab_resultados()
         self._tab_graficos()
+        self._tab_maker()
         self._tab_ayuda()
 
         self.var_estado = tk.StringVar(value="Listo.")
