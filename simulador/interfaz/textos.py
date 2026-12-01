@@ -43,9 +43,11 @@ ETIQUETAS = {
 
 #: Explicación corta de cada parámetro (se muestra en el «?»).
 AYUDAS = {
-    "comision_compra_pct": "Comisión de la plataforma cuando usted compra USDT. "
-                           "En Binance P2P suele ser 0 %; en el mercado spot es 0,1 %.",
-    "comision_venta_pct": "Comisión de la plataforma cuando usted vende USDT.",
+    "comision_compra_pct": "Comisión de la plataforma cuando usted compra USDT, en %. En Binance P2P, "
+                           "tomando un anuncio (taker), es 0 % más 0,07 USDT fijos por orden (ese fijo no "
+                           "entra en este campo); publicando su anuncio (maker) es 0,25 %. En spot, 0,1 %.",
+    "comision_venta_pct": "Comisión de la plataforma cuando usted vende USDT, en %. Binance P2P taker: 0 % + "
+                          "0,07 USDT fijos; maker: 0,25 % (verificado el 2026-12-01).",
     "fijo_compra_cop": "Pesos fijos que paga en cada compra, por ejemplo una transferencia entre bancos. "
                        "Bre-B, Transfiya y Nequi suelen ser gratis.",
     "fijo_venta_cop": "Pesos fijos que paga en cada venta (recibir el dinero suele ser gratis).",
@@ -144,8 +146,9 @@ def estado_corto(estado: str) -> str:
 #: Configuraciones rápidas: nombre visible -> (cambios sobre los valores por defecto, descripción).
 PRESETS: dict[str, tuple[dict, str]] = {
     "Binance P2P (valores del informe)": (
-        {}, "Compra y vende con anuncios P2P dentro de Binance: sin comisión, sin costo de red (operación "
-            "interna), 3 COP de sobrecosto y 4x1000 solo al pagar la compra."),
+        {}, "Compra y vende tomando anuncios P2P dentro de Binance (taker): 0 % de comisión más 0,07 USDT "
+            "fijos por orden que este perfil no suma, sin costo de red (operación interna), 3 COP de "
+            "sobrecosto y 4x1000 solo al pagar la compra."),
     "Binance Spot (0,1 % por operación)": (
         dict(comision_compra_pct=0.1, comision_venta_pct=0.1, usa_red_usdt=False, fijo_red_usdt=0.0,
              slippage_compra_cop=1.0, slippage_venta_cop=1.0),
@@ -168,9 +171,10 @@ AYUDAS_MAKER = {
     "gmf": "4x1000 del DÉBITO de la recompra: los pesos que paga al vendedor salen de su cuenta. "
            "Recibir los COP de su venta es un crédito y no paga. Solo paga 0,4 % lo que pase del cupo "
            "exento de 4x1000 que le queda (si usa los datos de «Mi configuración»).",
-    "comision": "Comisión de la plataforma (Binance) sobre los USDT recomprados: 0,4 % por defecto, "
-                "como en la tabla de referencia. Es propia de esta pestaña; cámbiela si su nivel tiene "
-                "descuento.",
+    "comision": "Comisión de la plataforma (Binance) del ciclo, aplicada sobre los USDT recomprados: "
+                "0,5 % por defecto = maker 0,25 % al vender + 0,25 % al recomprar (tarifa pública "
+                "verificada el 2026-12-01; se actualiza con el vigilante de comisiones). Es propia de esta "
+                "pestaña; cámbiela si su nivel tiene descuento.",
     "red": "Costo de red (USDT): se resta al final solo si mueve los USDT por la blockchain (retiro o "
            "envío externo). Dentro de Binance P2P es 0.",
 }
@@ -246,3 +250,78 @@ GLOSARIO = [
                                   "investigación. Los marcados con ⚠ conviene revisarlos en su banco o "
                                   "plataforma."),
 ]
+
+# ---------------------------------------------------------------------------
+# Pestaña «8 · Bot P2P» (asistente de precios: SOLO diagnóstico y simulación)
+# ---------------------------------------------------------------------------
+
+AVISO_SIMULACION = ("Modo simulación: no cambia anuncios en Binance. Solo calcula qué precio pondría y por qué; "
+                    "usted decide y lo cambia a mano.")
+
+#: Ayudas «?» de cada parámetro del asistente P2P (valores por defecto = propuestas editables).
+AYUDAS_BOT = {
+    "modo": "VENTA: usted vende USDT con su anuncio y compite con los demás vendedores (gana el precio más "
+            "BAJO). COMPRA: usted compra USDT y compite con los compradores (gana el más ALTO).",
+    "metodo": "Método de pago de su anuncio. Solo se compara con anuncios que aceptan ese método.",
+    "monto": "Monto típico de una orden (COP). Se descartan anuncios que no admiten ese monto.",
+    "monto_min": "Mínimo de su anuncio (COP). Anuncios cuyo rango no se cruza con el suyo no compiten.",
+    "monto_max": "Máximo de su anuncio (COP).",
+    "referencia": "Precio contra el que se mide su ganancia. «Última operación» toma su última compra P2P "
+                  "(si vende) o su última venta (si compra) guardada en «Mi cuenta». «Fija»: usted lo escribe.",
+    "precio_ref": "Precio de referencia escrito a mano (COP por USDT). Se usa con «Fija» o si no hay operaciones.",
+    "precio_actual": "Precio que tiene hoy su anuncio. Sirve para no hacer cambios diminutos (diferencia mínima).",
+    "rol": "MAKER: usted publica el anuncio (comisión 0,25 % por lado). TAKER: usted toma anuncios ajenos "
+           "(0,07 USDT fijos por orden). Tarifas públicas verificadas el 2026-12-01.",
+    "comision_maker": "Comisión maker propia en % (déjela vacía para usar la vigente del vigilante de comisiones). "
+                      "Úsela si su nivel en Binance tiene descuento.",
+    "comision_taker": "Comisión taker fija propia en USDT por orden (vacía = la vigente, 0,07).",
+    "gmf": "4x1000 que quiere sumar al costo (%). 0 si su cuenta está exenta o el cupo le alcanza.",
+    "margen_min": "Ganancia mínima que exige por encima de su referencia, después de comisiones (%). "
+                  "Define el PISO (si vende) o el TECHO (si compra): nunca se recomienda cruzarlo.",
+    "margen_proteccion": "Colchón extra sobre el piso/techo (%). Si el precio para ganar posición cae dentro del "
+                         "colchón, se activa el FRENO: no se cede más posición.",
+    "diferencia_min": "Si el precio nuevo difiere del actual menos que esto (COP), se recomienda MANTENER.",
+    "incremento": "Ventaja frente al rival: cuántos COP se pone por delante (0,01 = un centavo).",
+    "agresividad": "Qué posición buscar según cuántas órdenes tiene abiertas. Con más órdenes cede puestos para "
+                   "no saturarse. Cauteloso / Balanceado / Agresivo son propuestas; «Personalizado» usa los "
+                   "Niveles 1, 2 y 3.",
+    "niveles": "Personalizado: desde N órdenes activas → buscar la posición P. Las órdenes deben crecer "
+               "(N1 < N2 < N3) y las posiciones no pueden bajar. Con menos de N1 órdenes busca el #1.",
+    "activas": "Órdenes abiertas o por pagar. Vacío = se cuentan las P2P no terminadas de «Mi cuenta».",
+    "minutos": "Minutos desde su última orden. Vacío = se calcula con «Mi cuenta».",
+    "emergencia": "Si pasan estos minutos sin órdenes, o el precio para competir rompe su piso, es una EMERGENCIA. "
+                  "Acción: mantener el precio (avisar), ir al piso/techo, o pausar (no publicar).",
+    "frecuencia": "Solo proyección (no hay bucle automático). Fijo: cada N segundos. Humano: esperas y cambios al "
+                  "azar entre un mínimo y un máximo. Nunca más rápido que 10 s (límite de consultas).",
+    "finalizacion": "Tasa de finalización mínima del rival en el mes (%). Debajo se descarta (CONTRAPARTE).",
+    "ordenes_min": "Órdenes mínimas del rival en el mes.",
+    "antiguedad": "Antigüedad mínima de la cuenta del rival (días). Binance casi nunca publica este dato: "
+                  "ver «Si el dato falta».",
+    "politica": "Qué hacer si el dato del rival no viene: aceptarlo con aviso (por defecto) o descartarlo.",
+    "desvio": "Precio anómalo: se descarta si se aleja de la mediana más que este %. Atrapa precios gancho.",
+    "rango_pct": "Rango estrecho: se descarta si el máximo no supera al mínimo en este % (p. ej. 409.000–409.001).",
+    "rango_min": "Rango estrecho: también si máximo − mínimo es menor que estos COP.",
+    "liquidez": "USDT mínimos disponibles en el anuncio rival para que cuente como competencia real.",
+    "btc": "Si el rival exige a sus contrapartes tener más BTC que esto, no compite por el público general.",
+    "antiguedad_exigida": "Si el rival exige cuentas con más días que esto, no compite por el público general.",
+    "excluir": "Su apodo en P2P, para no compararse con su propio anuncio (opcional).",
+    "manual": "Si la consulta a Binance falla, pegue aquí los precios de los rivales (uno por línea o separados "
+              "por «;»). Se calcula igual, sin filtros de rango ni de contraparte.",
+    "salud": "Verde: menos de 2 errores seguidos y datos de hace menos de 5 min. Rojo: 5 errores o más, o datos de "
+             "hace más de 15 min. Ámbar: lo demás.",
+    "comisiones": "Tarifas P2P USDT/COP vigentes (Sección P2P). Se revisan solas al abrir la app y cada 6 h; nunca "
+                  "cambian sus valores sin preguntarle.",
+}
+
+#: Ayudas de la pestaña «9 · Reporte y Libro».
+AYUDAS_LIBRO = {
+    "rango": "Fechas en hora de Colombia (AAAA-MM-DD). Incluye desde las 00:00 del primer día hasta las "
+             "23:59:59 del último.",
+    "balance": "COP recibidos − COP pagados. Es FLUJO DE CAJA: si le quedan USDT sin vender, no es ganancia.",
+    "ganancia": "Ganancia realizada en USDT con la fórmula del informe (se muestra debajo).",
+    "gmf": "4x1000 estimado sobre lo pagado en compras. Es un dato del banco: se muestra aparte.",
+    "enriquecer": "Intenta añadir el método de pago de cada orden. Primero prueba con UNA orden; si Binance no lo "
+                  "permite, queda «no disponible» y no insiste. Pausa de 1,2 s entre consultas, máx. 200 por vez.",
+    "exportar": "CSV y XLSX del Libro, o un ZIP con libro.csv, libro.xlsx, resumen.csv y LEEME.txt. Contiene "
+                "apodos de contrapartes: guárdelo en un lugar seguro.",
+}

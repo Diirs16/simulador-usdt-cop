@@ -286,7 +286,10 @@ class TestPerfilDavivienda(unittest.TestCase):
 
 
 class TestMaker(unittest.TestCase):
-    """Ciclo maker: vender USDT por COP y recomprar más barato; plataforma 0,4 % + 4x1000."""
+    """Ciclo maker: vender USDT por COP y recomprar más barato; plataforma 0,4 % + 4x1000.
+
+    Las fórmulas se prueban con 0,4 % explícito; el valor por defecto pasó a 0,5 % (2 × maker 0,25 %,
+    verificado el 2026-12-01) y se comprueba aparte en ``test_comision_por_defecto``."""
 
     def test_formula(self):
         r = motor.calcular_maker(200, 3500, 3200, 0.4, 0.4)
@@ -305,13 +308,20 @@ class TestMaker(unittest.TestCase):
 
     def test_equilibrio_y_perdida(self):
         tc = 3500 * 0.996 / 1.004
-        eq = motor.calcular_maker(1000, 3500, tc)
+        eq = motor.calcular_maker(1000, 3500, tc, 0.4)
         self.assertAlmostEqual(eq.ganancia_neta, 0.0, places=9)
         self.assertEqual(eq.veredicto, "EQUILIBRIO")
         self.assertAlmostEqual(eq.tasa_compra_max, tc)
-        malo = motor.calcular_maker(1000, 3500, 3600)
+        malo = motor.calcular_maker(1000, 3500, 3600, 0.4)
         self.assertAlmostEqual(malo.tasa_venta_min, 3600 * 1.004 / 0.996)
         self.assertEqual(malo.veredicto, "PIERDE")
+
+    def test_comision_por_defecto(self):
+        """Maker 0,25 % por lado (binance.com/es/fee/p2pFeeRate, 2026-12-01) × 2 órdenes = 0,5 %."""
+        self.assertEqual(motor.COMISION_MAKER_CICLO_PCT, 0.5)
+        r = motor.calcular_maker(200, 3500, 3200)
+        self.assertEqual(r.comision_pct, 0.5)
+        self.assertAlmostEqual(r.comision, r.usdt_recomprados * 0.005)
 
     def test_validacion(self):
         for args in ((0, 1, 1), (1, 0, 1), (1, 1, 0), (1, 1, 1, 100), (1, 1, 1, -1), (1, 1, 1, 0.4, 100)):

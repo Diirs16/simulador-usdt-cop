@@ -140,11 +140,14 @@ class Parametros:
 #: Metadatos de cada parámetro para la interfaz: etiqueta, unidad, estado y nota.
 PARAM_INFO: dict[str, dict] = {
     "comision_compra_pct": dict(
-        etiqueta="Comisión de la plataforma al comprar", unidad="%", estado="CONTRADICTORIO",
-        nota="P2P Binance: 0 a 0,35 % (revisar en la orden). Spot: 0,10 % [VERIFICADO]."),
+        etiqueta="Comisión de la plataforma al comprar", unidad="%", estado="VERIFICADO",
+        nota="P2P Binance USDT/COP tomando anuncios (taker): 0 % + 0,07 USDT fijos por orden, que este "
+             "campo en % no incluye (≈0,05 % en 500.000 COP). Publicando (maker): 0,25 %. Spot: 0,10 %. "
+             "Verificado 2026-12-01 en binance.com/es/fee/p2pFeeRate."),
     "comision_venta_pct": dict(
-        etiqueta="Comisión de la plataforma al vender", unidad="%", estado="CONTRADICTORIO",
-        nota="P2P Binance: 0 a 0,35 %. Spot: 0,10 % (0,075 % con BNB)."),
+        etiqueta="Comisión de la plataforma al vender", unidad="%", estado="VERIFICADO",
+        nota="P2P Binance USDT/COP taker: 0 % + 0,07 USDT fijos por orden (no incluido aquí); maker: "
+             "0,25 %. Spot: 0,10 % (0,075 % con BNB). Verificado 2026-12-01."),
     "fijo_compra_cop": dict(
         etiqueta="Fijo por operación de compra (Fb)", unidad="COP", estado="NO VERIFICADO",
         nota="Transferencia/recarga: 0 a 3.500 COP."),
@@ -839,7 +842,7 @@ class ResultadoMaker:
     gmf_cop: float               # 4x1000 del débito de la recompra (sobre lo que excede el cupo)
     tasa_compra: float           # COP por USDT al que se recompra
     usdt_recomprados: float      # cop_pagados / tasa_compra
-    comision_pct: float          # comisión de la plataforma en porcentaje (0,4)
+    comision_pct: float          # comisión de la plataforma en porcentaje (0,5 = 2 × maker 0,25)
     comision: float              # usdt_recomprados * comision_pct / 100
     capital_final: float         # usdt_recomprados - comision - red_usdt
     ganancia_neta: float         # capital_final - capital_inicial
@@ -864,8 +867,14 @@ class ResultadoMaker:
         return recibidos, pagados, recibidos - pagados
 
 
+#: Comisión de plataforma por defecto del ciclo maker (%): dos órdenes maker (venta y recompra) de
+#: 0,25 % cada una = 0,50 %. Tarifa pública de Binance P2P para USDT/COP verificada el 2026-12-01 en
+#: https://www.binance.com/es/fee/p2pFeeRate (antes la app usaba 0,4 %). Ver :mod:`simulador.comisiones`.
+COMISION_MAKER_CICLO_PCT = 0.5
+
+
 def calcular_maker(capital_usdt: float, tasa_venta: float, tasa_compra: float,
-                   comision_pct: float = 0.4, gmf_pct: float = 0.4,
+                   comision_pct: float = COMISION_MAKER_CICLO_PCT, gmf_pct: float = 0.4,
                    cupo_restante_cop: float = 0.0, red_usdt: float = 0.0) -> ResultadoMaker:
     """Ciclo como maker: se venden USDT por COP y se recompran más barato.
 
@@ -873,7 +882,7 @@ def calcular_maker(capital_usdt: float, tasa_venta: float, tasa_compra: float,
         X, 4x1000        = monto_desde_debito(COP recibidos, cupo_restante, h)
                            (recomprar es el débito: sale todo el saldo; el vendedor recibe X)
         USDT recomprados = X / Tasa compra
-        Comisión         = USDT recomprados * comisión de la plataforma (0,4 %)
+        Comisión         = USDT recomprados * comisión de la plataforma (0,5 % = maker 0,25 % × 2)
         Capital final    = USDT recomprados - Comisión - red_usdt
         Ganancia neta    = Capital final - Capital inicial
 

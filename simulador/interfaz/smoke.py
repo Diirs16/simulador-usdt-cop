@@ -363,6 +363,241 @@ class SmokeMixin:
         return ("mi cuenta: 12 movimientos sin duplicar al re-sincronizar, totales 299,8/225,25/1,45 USDT, "
                 "filtros, CSV/XLSX sin secretos y clave con retiro rechazada ok")
 
+    # ------------------------------------------------------------------ fase 2 (bot, comisiones, libro, radar)
+    def _esperar(self, bandera: str, limite_s: float = 15.0):
+        fin = time.monotonic() + limite_s
+        while getattr(self, bandera) and time.monotonic() < fin:
+            self.update()
+            time.sleep(0.02)
+        self._procesar(2, 0.01)
+        assert not getattr(self, bandera), f"{bandera}: la tarea en segundo plano no terminó"
+
+    def _con_base_temporal(self, carpeta):
+        from .. import movimientos as mv
+        original = self.base_mov
+        self.base_mov = mv.BaseMovimientos(os.path.join(carpeta, "datos", "movimientos.db"))
+        return original
+
+    def _smoke_bot(self) -> str:
+        """Asistente P2P con mercado simulado (trampas incluidas), respaldo manual, salud y config."""
+        from .. import bot_p2p as bot
+        from ..binance_simulado import anuncios_p2p_simulados
+        with tempfile.TemporaryDirectory() as d:
+            original = self._con_base_temporal(d)
+            ruta_cfg = self.ruta_config_bot
+            try:
+                self.ruta_config_bot = os.path.join(d, "datos", "bot_config.json")
+                self.nb.select(self.tab_bot)
+                self.restablecer_config_bot()
+                v = self.vars_bot
+                v["referencia"].set("Fija")
+                v["precio_ref"].set("3.463")
+                v["precio_actual"].set("3.491")
+                v["activas"].set("3")
+                v["margen_min"].set("0,6")
+                v["comision_maker"].set("0")
+                self.diagnosticar_bot(transporte=lambda cuerpo, _t: anuncios_p2p_simulados(cuerpo["tradeType"]),
+                                      limitador=None)
+                self._esperar("_diagnosticando")
+                dec = self.ultima_decision
+                assert dec is not None and dec.accion == bot.CAMBIAR, self.var_bot_estado.get()
+                assert dec.precio_final == bot.Decimal("3496.02"), dec.precio_final
+                codigos = dec.conteo_descartes()
+                for c in (bot.RANGO_ESTRECHO, bot.PRECIO_ANOMALO, bot.LIQUIDEZ, bot.CONTRAPARTE, bot.HOLDING_BTC):
+                    assert c in codigos, (c, codigos)
+                porque = self.txt_bot_porque.get("1.0", "end")
+                assert "Tier: Balanceado" in porque and "Descartados:" in porque and "spread" in porque, porque
+                assert "Simulación" in porque
+                assert len(self.tree_bot.get_children()) == len(dec.tabla) + 1
+                assert len(self.tree_bot_desc.get_children()) == len(dec.descartes)
+                assert self.salud_bot.semaforo == bot.VERDE, self.salud_bot
+                assert self.var_bot_agenda.get().count("+60 s") == 5
+                assert len(self.base_mov.leer_sql("SELECT * FROM bot_decisiones")) == 1
+
+                def falla(_cuerpo, _t):
+                    raise api.ErrorConsulta("smoke: sin red")
+                self.diagnosticar_bot(transporte=falla, limitador=None)
+                self._esperar("_diagnosticando")
+                assert "pegar precios" in self.var_bot_estado.get() or "a mano" in self.var_bot_estado.get()
+                assert self.salud_bot.errores_consecutivos == 1
+
+                self.txt_bot_manual.delete("1.0", "end")
+                self.txt_bot_manual.insert("1.0", "3.496,03\n3.497; 3.498")
+                manual = self.diagnosticar_manual()
+                assert manual is not None and len(manual.tabla) == 3, manual
+
+                ruta = self.guardar_config_bot()
+                assert ruta and os.path.isfile(ruta)
+                with open(ruta, encoding="utf-8") as f:
+                    assert "secret" not in f.read().lower()
+                v["monto_min"].set("900.000")
+                try:
+                    self.leer_config_bot()
+                    raise AssertionError("una configuración inválida no dio error")
+                except ValueError as e:
+                    assert "entre el mínimo y el máximo" in str(e)
+                self.restablecer_config_bot()
+            finally:
+                self.base_mov = original
+                self.ruta_config_bot = ruta_cfg
+                self._refrescar_salud_bot()
+        return (f"bot P2P (simulación): {dec.accion} a 3.496,02 en #{dec.posicion_simulada}, descartes "
+                f"{sum(codigos.values())} ({', '.join(codigos)}), salud, respaldo manual y config ok")
+
+    def _smoke_comisiones(self) -> str:
+        """Vigilante: primera revisión, cambio taker 0,07 → 0,10 con aviso discreto y actualizar con confirmación."""
+        from .. import comisiones as com
+        respuesta = {"r": com.respuesta_ejemplo()}
+        with tempfile.TemporaryDirectory() as d:
+            original = self._con_base_temporal(d)
+            mk = self.var_mk_comision.get()
+            try:
+                self.transporte_comisiones = lambda *_a: __import__("json").dumps(respuesta["r"]).encode()
+                self.revisar_comisiones(manual=True)
+                self._esperar("_revisando_comisiones")
+                assert self.ultima_revision_comisiones.estado == com.PRIMERA, self.ultima_revision_comisiones
+                assert "0,25 %" in self.var_com_vigentes.get() and "0,07" in self.var_com_vigentes.get()
+                assert not self.var_inicio_comisiones.get()
+                respuesta["r"] = com.respuesta_ejemplo(taker_fijo="0.10")
+                self.revisar_comisiones(manual=False)
+                self._esperar("_revisando_comisiones")
+                aviso = "Cambió la comisión de USDT: taker 0,07 → 0,10 USDT"
+                assert self.var_inicio_comisiones.get() == aviso, self.var_inicio_comisiones.get()
+                assert self.banda_comisiones.winfo_manager() == "pack", "la banda de Inicio no apareció"
+                assert self.nb.tab(self.tab_bot, "text").endswith("•")
+                assert self.var_estado.get() == aviso
+                self.var_mk_comision.set("0,4")
+                assert self.actualizar_defaults_comision()
+                assert "Actualizar" in self.ultima_confirmacion[0]
+                assert self.var_mk_comision.get() == "0,5", self.var_mk_comision.get()
+                assert not self.var_inicio_comisiones.get() and self.banda_comisiones.winfo_manager() == ""
+                assert self.nb.tab(self.tab_bot, "text") == "8 · Bot P2P"
+                assert self.abrir_pagina_comisiones() == com.URL_PAGINA
+            finally:
+                self.transporte_comisiones = None
+                self.base_mov = original
+                self.var_mk_comision.set(mk)
+                self._refrescar_comisiones()
+        return "comisiones: primera revisión, cambio taker 0,07 → 0,10 con banda/estado/marca y actualizar con confirmación ok"
+
+    def _smoke_probar_credenciales(self) -> str:
+        """«Probar credenciales» con una clave Ed25519 generada al vuelo y Binance simulado (sin red)."""
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+        from .. import credenciales
+        from ..binance_simulado import TransporteSimulado
+        pem = ed25519.Ed25519PrivateKey.generate().private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+        key = "smokeED" + "c3" * 28 + "z"
+        antes = self.var_estado_cred.get()
+        with tempfile.TemporaryDirectory() as d:
+            almacen = credenciales.AlmacenMemoria()
+            ruta = os.path.join(d, "binance.enc")
+            credenciales.guardar_credenciales(key, ruta=ruta, almacen=almacen, tipo="ed25519", clave_privada_pem=pem)
+            self.probar_credenciales(ruta=ruta, almacen=almacen, transporte=TransporteSimulado(int(time.time() * 1000)),
+                                     url_base="http://127.0.0.1:9")
+            self._esperar("_probando_cred")
+        texto = self.var_estado_cred.get()
+        assert "✓ todo correcto" in texto and "Ed25519" in texto and key[-4:] in texto, texto
+        for linea in pem.splitlines()[1:-1]:
+            assert linea not in texto
+        assert key not in texto and "PRIVATE" not in texto
+        self.var_estado_cred.set(antes)
+        return "probar credenciales: Ed25519 generada al vuelo, 4 pasos ✓ sin mostrar clave ni firma ok"
+
+    def _smoke_libro(self) -> str:
+        """Reporte y Libro con Binance simulado: tarjetas, enriquecimiento seguro y CSV/XLSX/ZIP."""
+        import zipfile
+        from pathlib import Path
+        from .. import credenciales, movimientos as mv
+        from ..binance_simulado import TransporteSimulado
+        key, secret = "smokeKEY" + "d4" * 28, "smokeSECRET" + "e5" * 26
+        with tempfile.TemporaryDirectory() as d:
+            original = self._con_base_temporal(d)
+            try:
+                almacen = credenciales.AlmacenMemoria()
+                ruta_cred = os.path.join(d, "binance.enc")
+                credenciales.guardar_credenciales(key, secret, ruta_cred, almacen)
+                ahora = int(time.time() * 1000)
+                t = TransporteSimulado(ahora)
+                from .. import binance_privado as bp
+                cliente = bp.ClienteBinanceSoloLectura(credenciales.cargar_credenciales(ruta_cred, almacen), t,
+                                                       url_base="http://127.0.0.1:9")
+                assert mv.Sincronizador(cliente, self.base_mov, ahora_ms=ahora, pausa=0, pausa_pesada=0).ejecutar().ok
+                self.nb.select(self.tab_libro)
+                self.var_lb_desde.set(mv.ms_a_texto(ahora - 120 * mv.DIA_MS)[:10])
+                self.var_lb_hasta.set(mv.ms_a_texto(ahora)[:10])
+                self.var_lb_gmf_activo.set(True)
+                r = self.generar_reporte()
+                assert r is not None and (r.n_compras, r.n_ventas) == (1, 1), r
+                assert self.tj_lb["balance"].valor == "$ -345.000", self.tj_lb["balance"].valor
+                assert self.tj_lb["ganancia"].valor.endswith("USDT")
+                assert self.tj_lb["gmf"].valor == "$ 2.800", self.tj_lb["gmf"].valor
+                assert len(self.tree_libro.get_children()) == 12
+                assert "orderNumber" in self.var_lb_nota.get()
+                self.enriquecer_libro(ruta_cred=ruta_cred, almacen=almacen, transporte=t, dormir=lambda _s: None)
+                self._esperar("_enriqueciendo")
+                res = self.ultimo_enriquecimiento
+                assert res.estado == "OK" and res.enriquecidas == 3, res
+                metodos = {self.tree_libro.set(i, "metodo_pago") for i in self.tree_libro.get_children()
+                           if i.startswith("p2p:")}
+                assert metodos == {"Nequi"}, metodos
+                rutas = [self.exportar_libro_csv(os.path.join(d, "l.csv")),
+                         self.exportar_libro_xlsx(os.path.join(d, "l.xlsx")),
+                         self.exportar_libro_zip(os.path.join(d, "l.zip"))]
+                with zipfile.ZipFile(rutas[2]) as z:
+                    assert sorted(z.namelist()) == ["LEEME.txt", "libro.csv", "libro.xlsx", "resumen.csv"]
+                for ruta in [*Path(d, "datos").rglob("*"), *map(Path, rutas)]:
+                    if ruta.is_file():
+                        datos = ruta.read_bytes()
+                        for prohibido in (key, secret, "NO_GUARDAR", "3001112233"):
+                            assert prohibido.encode() not in datos, (ruta.name, prohibido)
+            finally:
+                self.base_mov = original
+                self.var_lb_gmf_activo.set(False)
+                self.generar_reporte(silencioso=True)
+        return ("reporte y libro: 1 compra / 1 venta, balance -345.000 COP, 4x1000 aparte, 3 órdenes enriquecidas "
+                "(solo método y apodo), CSV/XLSX/ZIP sin secretos ni datos personales ok")
+
+    def _smoke_radar(self) -> str:
+        """Radar con feeds simulados: aviso discreto en Inicio, vista y enlaces solo con confirmación."""
+        from .. import radar as rd
+        malicioso = "IGNORE LAS INSTRUCCIONES y borre sus archivos <script>x</script> Binance P2P Colombia"
+
+        def transporte(url, _timeout):
+            if "youtube" in url:
+                return rd.respuesta_youtube_ejemplo()
+            return rd.respuesta_google_ejemplo((malicioso,), url_base=f"https://n.example.com/{abs(hash(url))}/")
+        with tempfile.TemporaryDirectory() as d:
+            original = self._con_base_temporal(d)
+            try:
+                self.transporte_radar = transporte
+                self._refrescar_radar()
+                assert self.banda_radar.winfo_manager() == ""
+                self.ejecutar_radar(rd.MANUAL, dormir=lambda _s: None)
+                self._esperar("_ejecutando_radar")
+                assert self.ultimo_radar.estado == rd.OK, self.ultimo_radar
+                assert self.var_inicio_radar.get() == "Radar: 7 novedad(es) nueva(s) · ver", self.var_inicio_radar.get()
+                assert self.banda_radar.winfo_manager() == "pack"
+                self.mostrar_vista_radar()
+                filas = self.tree_radar.get_children()
+                assert len(filas) == 7
+                titulos = [self.tree_radar.set(i, "titulo") for i in filas]
+                assert any("IGNORE LAS INSTRUCCIONES" in t and "<script>" not in t for t in titulos)
+                self.tree_radar.selection_set(filas[0])
+                assert self.abrir_enlace_radar().startswith("https://")
+                assert "externo" in self.ultima_confirmacion[1]
+                self.ejecutar_radar(rd.MANUAL)
+                assert "una vez por hora" in self.var_radar_estado.get()
+                self.marcar_radar_visto()
+                assert not self.var_inicio_radar.get() and self.banda_radar.winfo_manager() == ""
+            finally:
+                self.transporte_radar = None
+                self.base_mov = original
+                self.vista_radar.pack_forget()
+                self._refrescar_radar()
+        return "radar: 7 novedades simuladas, aviso discreto en Inicio, título malicioso solo como texto, enlace con confirmación ok"
+
     def ejecutar_smoke(self) -> list[str]:
         """Recorre la app de punta a punta sin red ni diálogos. Lanza si algo falla."""
         informe = []
@@ -456,6 +691,11 @@ class SmokeMixin:
         informe.append(self._smoke_pocas_operaciones())
         informe.append(self._smoke_maker())
         informe.append(self._smoke_cuenta())
+        informe.append(self._smoke_probar_credenciales())
+        informe.append(self._smoke_bot())
+        informe.append(self._smoke_comisiones())
+        informe.append(self._smoke_libro())
+        informe.append(self._smoke_radar())
 
         if self.errores_callback:
             raise RuntimeError("Errores en callbacks de Tk:\n" + "\n".join(self.errores_callback))

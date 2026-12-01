@@ -24,3 +24,14 @@ exportes/
 *.sqlite3
 movimientos*.csv
 movimientos*.xlsx
+
+# Claves privadas (Ed25519/RSA autogeneradas) y configuración local del asistente P2P
+*.pem
+*.p8
+*.pfx
+*.der
+*ed25519*
+*_rsa*
+bot_config*.json
+# Excepción: es un documento (prompt), no una clave
+!prompts/opus_1_credenciales_ed25519.md

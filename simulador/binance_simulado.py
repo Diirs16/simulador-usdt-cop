@@ -9,7 +9,12 @@ Totales esperados de los datos de ejemplo (solo movimientos completados):
 * Entradas USDT 299,8 (depósito 100 + P2P compra 200 − 0,2 de comisión), BTC 0,000999, BNB 0,02.
 * Salidas USDT 225,25 (retiro 49 + 1 de red, P2P venta 100 + 0,25, Spot 60, Convert 10, Pay 5).
 * Comisiones USDT 1,45 y BTC 0,000001. 12 movimientos en total (incluye un depósito pendiente,
-  una venta P2P cancelada y una transferencia interna, que no suman).
+  una venta P2P cancelada y una transferencia interna, que no suman). La compra P2P es TAKER
+  (``takerCommission``) y la venta es MAKER (0,25 % = 0,25 USDT sobre 100).
+
+Además (todo sin red): :func:`anuncios_p2p_simulados` (mercado P2P USDT/COP con los casos trampa del
+informe), el detalle de orden P2P (con datos personales que NO deben guardarse), la respuesta del
+vigilante de comisiones y feeds RSS/Atom de ejemplo para el radar.
 """
 
 from __future__ import annotations
@@ -20,6 +25,8 @@ import urllib.parse
 
 from . import binance_privado as bp
 from .api import ErrorConsulta
+from .comisiones import respuesta_ejemplo as respuesta_comisiones  # noqa: F401 - para pruebas y smoke
+from .radar import respuesta_google_ejemplo, respuesta_youtube_ejemplo  # noqa: F401
 
 DIA_MS = 86_400_000
 
@@ -144,6 +151,17 @@ class TransporteSimulado:
         if ruta == bp.RUTA_PAY:
             return {"code": "000000", "message": "success", "success": True,
                     "data": self._en(self.pay, "transactionTime", ini, fin)}
+        if ruta == bp.RUTA_DETALLE_P2P:
+            numero = p.get("adOrderNo", "")
+            todas = {o["orderNumber"]: o for lado in self.p2p.values() for o in lado}
+            if numero not in todas:
+                raise ErrorConsulta(bp._mensaje_http(400, b'{"code":-1102,"msg":"Illegal parameter."}'))
+            o = todas[numero]
+            # Peor caso: el detalle trae datos personales que la app NO debe guardar.
+            return {"code": "000000", "success": True, "data": {
+                "orderNumber": numero, "counterPartNickName": o.get("counterPartNickName"),
+                "payMethods": [{"payMethodName": "Nequi", "payAccount": "3001112233", "realName": "NO_GUARDAR"}],
+                "buyerRealName": "NO_GUARDAR", "email": "no_guardar@example.com", "phone": "3001112233"}}
         if ruta == bp.RUTA_TRANSFERENCIAS:
             filas = self._en(self.transferencias.get(p["type"], []), "timestamp", ini, fin)
             act, n = int(p.get("current", 1)), int(p.get("size", 10))
@@ -159,3 +177,38 @@ class TransporteSimulado:
         if self.fallar is not None and (self.rutas_falla is None or partes.path in self.rutas_falla):
             raise self.fallar
         return json.dumps(self._cuerpo(metodo, partes.path, params)).encode("utf-8")
+
+
+#: Mercado P2P USDT/COP simulado (Nequi). Petición BUY → vendedores (adv SELL); SELL → compradores.
+#: Incluye las trampas del informe: rango 409.000–409.001 y 57.500–58.000, precio anómalo, baja
+#: liquidez, finalización baja y un anuncio que exige tener BTC.
+_MERCADO = {
+    "BUY": [  # (precio, mínimo, máximo, USDT, finalización, órdenes, buyerBtcPositionLimit)
+        ("3496.00", 100000, 5000000, 900, 0.99, 800, None), ("3496.01", 100000, 3000000, 500, 0.98, 420, None),
+        ("3496.03", 200000, 4000000, 1200, 0.99, 1500, None), ("3497.00", 100000, 2000000, 300, 0.97, 210, None),
+        ("3497.50", 409000, 409001, 800, 0.99, 600, None), ("3498.00", 57500, 58000, 500, 0.99, 300, None),
+        ("3479.00", 100000, 3000000, 400, 0.99, 900, None), ("3498.50", 100000, 3000000, 40, 0.99, 500, None),
+        ("3499.00", 100000, 3000000, 700, 0.80, 300, None), ("3499.50", 100000, 3000000, 700, 0.99, 300, "0.01"),
+        ("3500.00", 100000, 5000000, 2000, 0.99, 2500, None), ("3501.00", 100000, 5000000, 1500, 0.99, 1900, None),
+    ],
+    "SELL": [
+        ("3457.82", 100000, 5000000, 900, 0.99, 700, None), ("3457.00", 100000, 3000000, 600, 0.98, 400, None),
+        ("3455.00", 100000, 4000000, 800, 0.99, 900, None), ("3450.00", 100000, 2000000, 300, 0.97, 200, None),
+    ],
+}
+
+
+def anuncios_p2p_simulados(trade_type: str) -> dict:
+    """Respuesta con el formato real de ``adv/search`` (sin red) para el asistente P2P."""
+    tipo_anunciante = {"BUY": "SELL", "SELL": "BUY"}[trade_type]
+    data = []
+    for i, (precio, minimo, maximo, usdt, fin, ordenes, btc) in enumerate(_MERCADO[trade_type]):
+        data.append({
+            "adv": {"advNo": f"{trade_type}{i}", "tradeType": tipo_anunciante, "asset": "USDT", "fiatUnit": "COP",
+                    "price": precio, "minSingleTransAmount": str(minimo), "maxSingleTransAmount": str(maximo),
+                    "dynamicMaxSingleTransAmount": str(maximo), "tradableQuantity": str(usdt),
+                    "buyerBtcPositionLimit": btc, "buyerRegDaysLimit": None,
+                    "tradeMethods": [{"identifier": "Nequi", "tradeMethodName": "Nequi"}]},
+            "advertiser": {"nickName": f"Rival{trade_type[0]}{i + 1}", "monthOrderCount": ordenes,
+                           "monthFinishRate": fin, "userType": "merchant", "registrationTime": None}})
+    return {"code": "000000", "message": None, "data": data, "total": len(data), "success": True}

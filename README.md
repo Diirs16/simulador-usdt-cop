@@ -12,7 +12,7 @@ gráficos propios.
 ## Cómo abrirlo
 
 **Lo más fácil:** descargue `SimuladorUSDT.exe` desde la sección **Releases** de este repositorio
-y haga doble clic. Funciona **sin tener Python instalado** (un solo archivo de ~12 MB; la primera apertura tarda unos segundos). Windows SmartScreen
+y haga doble clic. Funciona **sin tener Python instalado** (un solo archivo de ~19 MB; la primera apertura tarda unos segundos). Windows SmartScreen
 puede advertir porque no está firmado: «Más información» → «Ejecutar de todas formas».
 
 **Desde el código** (en esta carpeta, con Python 3.14; no requiere instalar nada salvo para las
@@ -21,7 +21,7 @@ credenciales opcionales de Binance, ver más abajo):
 ```powershell
 python -m simulador            # abre la interfaz
 python -m simulador --smoke    # prueba automática de punta a punta (sin red) y se cierra
-python -m unittest -v          # pruebas del motor, P2P, credenciales y movimientos (sin red)
+python -m unittest -v          # pruebas del motor, P2P, credenciales, movimientos, bot, comisiones, libro y radar (sin red)
 python -m simulador.api        # consulta las fuentes de precio y Binance P2P desde la consola
 ```
 
@@ -37,7 +37,7 @@ La ventana abre con 10 operaciones de ejemplo **ya calculadas**. Las pestañas s
 
 | Pestaña | Para qué sirve |
 |---|---|
-| **Inicio** | Qué hace la app, los 4 pasos y un resumen del último cálculo (resultado total, cuántas ganan, el costo que más pesa y el cupo de 4x1000 usado). |
+| **Inicio** | Qué hace la app, los 4 pasos y un resumen del último cálculo (resultado total, cuántas ganan, el costo que más pesa y el cupo de 4x1000 usado). Si hay novedades aparecen **líneas discretas** (nunca ventanas): «Cambió la comisión de USDT: …» y «Radar: N novedades nuevas · ver» (con la vista del radar). |
 | **1 · Mi configuración** | Elija un **perfil** (Binance P2P, Spot, peor caso, caso ideal, Davivienda + Daviplata) y la **cuenta que paga**. Los parámetros están agrupados por tema (comisiones de la plataforma, 4x1000, costos fijos y de red, precio real, billetera, criterios); cada uno tiene un «?» con su explicación y un estado ✓ verificado / ⚠ estimado. La línea del **cupo exento de 4x1000** se colorea (verde, ámbar desde el 80 % usado, rojo agotado), dice cuánto debería subir el precio si el cupo se agota y trae los botones **«Seguir el mes con lo acumulado»** (copia el estado final de la última simulación, con confirmación para no sumarlo dos veces) y **«Empezar mes nuevo»**. La casilla **«Mover USDT por la blockchain»** activa el costo de red (apagada = operación interna, red 0). |
 | **2 · Precios del mercado** | Opcional. «Precio de referencia» (Binance spot y TRM, en tarjetas, con la explicación de qué pasa si compra y vende ya) y «Anuncios P2P reales» (con «Copiar a operaciones»). Sin internet se escriben a mano. |
 | **3 · Mis operaciones** | Las 10 filas: *Compro a*, *Vendo a*, *¿Cuánto?* (COP o USDT). Al calcular muestra *Gano / pierdo*, *%*, *Vender mínimo a* (punto de equilibrio), *Margen* y *Resultado*. Junto a «Calcular» está la misma casilla de red («Red USDT: no se cobra (operación interna)» o «1 USDT por operación») y, si se supera el cupo exento de 4x1000, un aviso en rojo con la subida mínima para no perder. |
@@ -45,6 +45,8 @@ La ventana abre con 10 operaciones de ejemplo **ya calculadas**. Las pestañas s
 | **5 · Gráficos** | Ganancia por operación, precios contra el mínimo, costos por operación y cascada total (con tooltips). |
 | **6 · Maker (COP)** | Ciclo inverso como maker, en pesos: vende USDT a una tasa, recibe COP y recompra USDT a otra. Tabla *Capital inicial → Tasa venta → COP recibidos → 4x1000 → Tasa compra → USDT recomprados → Comisión de la plataforma → Capital final → Ganancia neta*, calculada en vivo, con el equilibrio de cada tasa y la diferencia mínima venta−recompra (con el cupo actual y agotado). Un panel indica qué comparte con «Mi configuración» (🔗) y qué es solo de la pestaña (✎). |
 | **7 · Mi cuenta y movimientos** | Opcional, con la clave de **solo lectura**. «Sincronizar movimientos» descarga los saldos (Spot y Fondos, libre y bloqueado) y **todas las entradas y salidas** con su comisión: depósitos y retiros cripto, P2P, Spot, Convert, Binance Pay y transferencias Spot ↔ Fondos. Se guardan en este equipo sin duplicar. Filtros por dirección, tipo, moneda y fechas; tabla con fecha, dirección, tipo, activo/par, monto bruto, comisión, monto neto, estado e ID; totales de entradas, salidas y comisiones por moneda, y exportación a CSV y XLSX. Ver [Mi cuenta y movimientos](#mi-cuenta-y-movimientos-pestaña-7). |
+| **8 · Bot P2P** | **Asistente de precios en modo simulación: no cambia anuncios en Binance.** Configura su anuncio (venta o compra, método, montos), la referencia, comisión, márgenes, diferencia mínima, agresividad (Cauteloso / Balanceado / Agresivo / Personalizado con Niveles 1-3), emergencia, frecuencia Fijo/Humano y filtros de contraparte y de anuncios trampa. «Diagnosticar ahora» consulta el mercado (≥10 s entre consultas) y muestra el precio recomendado, la posición simulada, la tabla filtrada, los descartes con su motivo, el bloque **«Por qué»**, el semáforo de salud y la agenda proyectada. Respaldo manual: pegar precios. Incluye el panel **«Comisiones vigentes»** y el botón **«Probar credenciales»**. Ver [Asistente P2P](#asistente-de-precios-p2p-pestaña-8). |
+| **9 · Reporte y Libro** | Reporte P2P USDT/COP por rango de fechas (órdenes, USDT y COP, balance en COP —flujo de caja—, tasas ponderadas, spread, inventario y **ganancia realizada** con su fórmula; 4x1000 aparte), **Libro Contable** (una fila por movimiento, sin duplicados), enriquecimiento con el método de pago y exportación **CSV / XLSX / ZIP**. Ver [Reporte y Libro](#reporte-y-libro-contable-pestaña-9). |
 | **? Ayuda** | Cómo usarlo, significado de los colores y glosario (ask, bid, spread, slippage, 4x1000, UVT…). |
 
 El botón **▶ Calcular (F5)** está siempre arriba a la derecha. Si cambia un dato sin recalcular,
@@ -79,14 +81,19 @@ prompts/                   prompts de cada fase (solo referencia)
 | `simulador/credenciales.py` | Credenciales de Binance cifradas (Fernet + Administrador de credenciales de Windows), objeto enmascarado y sanitización de mensajes. |
 | `simulador/binance_privado.py` | Cliente firmado de solo lectura: verifica permisos (`apiRestrictions`), solo firma rutas de una lista blanca de consulta y trae saldos e historiales (depósitos, retiros, P2P, Spot, Convert, Pay, transferencias). |
 | `simulador/movimientos.py` | Clasificación ENTRADA/SALIDA/INTERNO con comisión y neto (`Decimal`), base SQLite local sin duplicados, sincronización incremental por ventanas de fecha y exportación CSV/XLSX (sin dependencias). |
-| `simulador/binance_simulado.py` | Binance falso con datos de ejemplo, ventanas y paginación, para las pruebas y `--smoke`. |
+| `simulador/bot_p2p.py` | Asistente de precios P2P puro (sin red ni tkinter, todo `Decimal`): parser propio, filtros con código de descarte, piso/techo, freno, emergencia, agresividad, agenda, salud y `EjecutorSimulado` (única implementación: no escribe en Binance). |
+| `simulador/comisiones.py` | Tarifas P2P USDT/COP y vigilante de cambios (snapshot normalizado, hash SHA-256, diff, frecuencia, avisos). |
+| `simulador/reporte.py` / `simulador/libro.py` | Reporte por rango y Libro Contable (exportación CSV/XLSX/ZIP, enriquecimiento seguro). |
+| `simulador/radar.py` | Radar mensual de novedades (Google News RSS y YouTube RSS; XML no confiable). |
+| `simulador/binance_simulado.py` | Binance falso con datos de ejemplo, ventanas y paginación, anuncios P2P con trampas, detalle de orden, comisiones y feeds, para las pruebas y `--smoke`. |
+| `pruebas/tests_firmas.py`, `tests_bot.py`, `tests_comisiones.py`, `tests_reporte_libro.py`, `tests_radar.py` | Pruebas sin red de firmas Ed25519/RSA, asistente P2P, vigilante, reporte/Libro y radar. |
 | `pruebas/tests_movimientos.py` | Pruebas sin red: comisiones y neto por fuente, idempotencia, ventanas y paginación, cancelar, errores (sin conexión, 401, vacío, JSON inválido, 429, timeout), clave con retiro, ausencia de secretos y exportación. |
 | `herramientas/guardar_credenciales.py` | Script interactivo para guardar o borrar las credenciales (entrada oculta). |
 | `pruebas/tests_credenciales.py` | Pruebas con claves falsas: cifrado, ausencia de secretos en disco/logs/trazas, permisos, errores 401/timeout/red con servidor local y vectores HMAC. |
 | `simulador/graficos.py` | Gráficos en `tkinter.Canvas`: barras +/−, líneas, barras apiladas y cascada, con ejes, grilla, miles en COP, leyenda, tooltips y redibujado al redimensionar. |
 | `simulador/exportar.py` | Exportación a CSV (`;`, coma decimal, para Excel en español) y resumen Markdown. |
 | `simulador/interfaz/app.py` | Ventana principal: encabezado con «Calcular», aviso de cambios sin calcular, pestañas y barra de estado. |
-| `simulador/interfaz/pestana_*.py` | Una pestaña por archivo: `inicio` (Inicio y Ayuda), `config`, `mercado`, `operaciones`, `resultados`, `graficos`, `maker`, `cuenta`. |
+| `simulador/interfaz/pestana_*.py` | Una pestaña por archivo: `inicio` (Inicio y Ayuda), `config`, `mercado`, `operaciones`, `resultados`, `graficos`, `maker`, `cuenta`, `bot`, `libro` y `radar` (avisos de Inicio y vista del radar). |
 | `simulador/interfaz/textos.py` | Textos en lenguaje sencillo: nombres y ayudas de cada parámetro, grupos, perfiles y glosario. |
 | `simulador/interfaz/comun.py` | Estilo visual, números en formato colombiano, globos de ayuda «?» y tarjetas. |
 | `simulador/interfaz/smoke.py` | Prueba automática de la interfaz (`--smoke`). |
@@ -195,11 +202,28 @@ saldo USDT spot (`simulador/binance_privado.py`).
    ni transferencias; mejor con restricción de IP).
 2. Instale las dependencias (solo para esta función): `python -m pip install -r requirements.txt`
    (`cryptography` para cifrar y `keyring` para el Administrador de credenciales de Windows).
-3. En **su propia terminal**, desde la carpeta del proyecto: `python herramientas/guardar_credenciales.py`.
-   Pide la API Key y la Secret Key sin mostrarlas (puede pegarlas) y confirma solo
-   «Credenciales guardadas (key ****1234)».
-4. En la app: **2 · Precios del mercado → «Verificar clave»**. Si la clave tiene permisos de retiro,
-   trading o transferencia, se **rechaza** y no se usa.
+3. En **su propia terminal**, desde la carpeta del proyecto, según el tipo de clave:
+   - **HMAC** («generada por el sistema»: Binance le dio API Key y Secret Key):
+     `python herramientas/guardar_credenciales.py` — pide la API Key y la Secret Key sin mostrarlas.
+   - **Ed25519 o RSA** («autogenerada»: usted creó un par de claves y registró la **pública** en
+     Binance): `python herramientas/guardar_credenciales.py --tipo ed25519 --pem C:\ruta\clave_privada.pem`
+     (o `--tipo rsa`). Pide solo la API Key; la clave **privada** se lee del archivo PEM, se valida y
+     se cifra (si el PEM tiene contraseña, se pide sin eco). Nunca se imprime nada del PEM. Después
+     **borre el PEM original o muévalo fuera de OneDrive** y de la carpeta del proyecto.
+   Al final solo se confirma «Credenciales guardadas (key ****1234)».
+4. En la app: **2 · Precios del mercado → «Probar credenciales»** (también en la pestaña 8). Hace,
+   solo con lecturas y en segundo plano: descifrar en memoria → hora de Binance (desfase del reloj) →
+   permisos (`apiRestrictions`: solo lectura e IP) → lectura mínima (`/api/v3/account`). Muestra tipo
+   de clave, `****1234`, ✓/✗ por paso, desfase en ms y la causa en lenguaje sencillo (`-1022` firma,
+   `-1021` hora, `-2015` clave/IP, 401, 429/418); nunca la firma, la query firmada, el PEM ni la
+   respuesta. «Verificar clave» sigue disponible. Si la clave tiene permisos de retiro, trading o
+   transferencia, se **rechaza** y no se usa.
+
+**Firmas.** HMAC-SHA256 en hexadecimal; **Ed25519**: firma «pura» del payload (sin pre-hash, como el
+ejemplo Python de la documentación de Binance), en base64 y percent-encoded; **RSA**: PKCS#1 v1.5 con
+SHA-256 (clave PKCS#8; un PEM «RSA PRIVATE KEY» se convierte), base64 y percent-encoded. Las pruebas
+verifican cada firma con la clave pública. El formato del archivo cifrado es `SIMULADOR-BINANCE-v2`
+(con el tipo de clave); los archivos `v1` (HMAC) de versiones anteriores se siguen leyendo.
 
 **Cómo se guardan.** El archivo `%LOCALAPPDATA%\SimuladorUSDT\secretos\binance.enc` (por usuario,
 **fuera del proyecto y de OneDrive**, con permisos solo para su usuario) contiene solo texto
@@ -207,8 +231,10 @@ cifrado (Fernet). La
 clave maestra que lo abre está en el **Administrador de credenciales de Windows** (vía `keyring`,
 entrada «SimuladorUSDT-Binance»), ligada a su usuario; si `keyring` no está disponible se lee de la
 variable de entorno `SIMULADOR_CLAVE_MAESTRA` (una clave Fernet que usted define). Nunca está en el
-repositorio. `.gitignore` excluye `secretos/`, `*.enc`, `*.key` y `.env`. Los mensajes de error se
-sanitizan (`credenciales.sanitizar`) y la firma o la clave nunca se registran.
+repositorio. `.gitignore` excluye `secretos/`, `*.enc`, `*.key`, `.env`, `*.pem`, `*.p8`, `*.pfx`,
+`*.der`, `*ed25519*`, `*_rsa*` y `bot_config*.json`. Los mensajes de error se sanitizan
+(`credenciales.sanitizar`: también bloques `PRIVATE KEY`, firmas base64 de 88/344 caracteres y su forma
+percent-encoded) y la firma o la clave nunca se registran.
 
 > **Otra carpeta:** si quiere guardarlo en otro lugar, defina `SIMULADOR_DIR_SECRETOS` **antes** de
 > guardar (p. ej. `setx SIMULADOR_DIR_SECRETOS "D:\Privado\secretos"` y abra una terminal nueva). No
@@ -257,6 +283,96 @@ guardado; un tiempo de espera se reintenta dos veces; si una sola fuente falla s
 `amount` de un retiro excluye el costo de red y que la `commission` de P2P no viene ya restada de
 `amount`. Si al comparar con la app de Binance no coincide, basta ajustar la función de esa fuente en
 `simulador/movimientos.py`.
+
+## Asistente de precios P2P (pestaña 8)
+
+**Modo simulación: no cambia anuncios en Binance.** Calcula qué precio pondría y por qué; usted
+decide y lo cambia a mano. El código (`simulador/bot_p2p.py`) es puro (sin red ni tkinter), todo en
+`Decimal` (ninguna operación con `float`; una prueba lo revisa en el árbol sintáctico) y su único
+«ejecutor» es `EjecutorSimulado`, que guarda la decisión en `bot_decisiones` (no se permite otra
+implementación). Ninguna ruta de escritura se agregó a la lista blanca del cliente firmado.
+
+- **Lados:** en VENTA compite con los vendedores (`adv.tradeType = SELL`, petición `BUY`) y el mejor
+  es el más barato; en COMPRA, al revés.
+- **Filtros en orden** (cada descarte con código y motivo): `FORMATO`, `PROPIO` (su apodo),
+  `PRECIO_ANOMALO` (desvío > 0,50 % de la mediana), `RANGO_ESTRECHO` (máx ≤ mín × 1,10 o < 50.000 COP:
+  atrapa 409.000–409.001 y 57.500–58.000), `FUERA_DE_RANGO`, `LIQUIDEZ` (< 100 USDT), `CONTRAPARTE`
+  (finalización, órdenes del mes, antigüedad ≤ 100 días; si el dato no viene: «aceptar con aviso» o
+  «descartar»), `HOLDING_BTC` y `ANTIGUEDAD_EXIGIDA` (solo si el anuncio trae el campo).
+- **Precio:** referencia (última operación del lado opuesto en «Mi cuenta» o fija) → **piso**
+  (venta) = ref × (1 + margen + comisiones + 4x1000), redondeado hacia arriba, o **techo** (compra)
+  hacia abajo; **colchón** de protección encima del piso (FRENO: no cede más posición); rival en la
+  posición objetivo ± ventaja; **diferencia mínima** para no hacer micro-ajustes.
+- **Comisión:** rol MAKER por defecto (el bot publica anuncios): 0,25 % por lado; TAKER: 0,07 USDT
+  fijos convertidos a % con el monto. Lee las tarifas del vigilante (o las de respaldo fechadas).
+- **Agresividad:** según las órdenes activas (las escribe usted o se cuentan las P2P no terminadas):
+  Cauteloso #2/#3/#4/#5, Balanceado #1/#2/#3/#4, Agresivo #1/#1/#2/#3 (para 0, 1–2, 3–4 y ≥5 órdenes;
+  propuestas editables) o Personalizado con Niveles 1-3 validados. Nunca fuerza el #1 con órdenes
+  acumuladas.
+- **Emergencia:** N minutos sin órdenes o candidato bajo el piso → mantener precio (por defecto), ir
+  al piso/techo o pausar. **Frecuencia** Fijo/Humano: solo agenda proyectada (sin bucle), nunca más
+  rápido que 10 s. **Salud:** semáforo verde/ámbar/rojo en `bot_estado`.
+- La configuración se guarda en `%LOCALAPPDATA%\SimuladorUSDT\datos\bot_config.json` (sin secretos;
+  si está dañada se usan los valores por defecto con aviso).
+
+**Vigilante de comisiones.** Enlace guardado: <https://www.binance.com/es/fee/p2pFeeRate>. La app lee
+la misma fuente que esa página, `POST https://www.binance.com/bapi/c2c/v1/friendly/c2c/commission-rate/overview`
+con `{"fiat":"COP"}` (⚠ endpoint interno no oficial; sin cookies ni datos suyos), al abrir (a los
+5 s) y cada **6 h** mientras está abierta (1–24 h, nunca menos de 15 min, ±10 % de azar);
+«Revisar comisiones ahora» como mucho cada 5 min. Guarda un snapshot normalizado con hash SHA-256 en
+`comisiones_snapshots` y cada diferencia en `comisiones_cambios`. Si cambia algo: línea en Inicio,
+texto en la barra de estado y un «•» en la pestaña 8 («Cambió la comisión de USDT: taker 0,07 →
+0,10 USDT»); «Actualizar valores por defecto» pide confirmación y nunca cambia nada en silencio.
+Sin red: espera doble (máx. 24 h); 429/403: 24 h sin consultar; si la estructura cambia: «el
+formato de la fuente cambió» (nunca «sin cambios»).
+
+## Reporte y Libro Contable (pestaña 9)
+
+Fuente: «Mi cuenta» (`movimientos.db`), P2P USDT/COP completadas, rango en hora de Colombia
+(00:00 a 23:59:59,999). Todo en `Decimal`; se redondea solo al mostrar.
+
+```
+Balance en COP       = COP recibidos − COP pagados          (flujo de caja, NO ganancia si queda inventario)
+Tasa compra / venta  = Σ COP ÷ Σ USDT bruto                  (ponderadas)
+USDT en inventario   = USDT neto comprado − USDT neto vendido
+v                    = mín(USDT neto comprado, USDT vendido + comisión)
+Ganancia realizada   = (tasa venta − tasa compra) × v ÷ tasa venta − comisiones   (USDT)
+```
+
+Las comisiones son las que traen sus órdenes (maker 0,25 % o taker 0,07 USDT); el 4x1000 es opcional
+y va aparte. El **Libro** tiene una fila por movimiento (`uid`, sin duplicados) con fecha, fuente,
+tipo, entrada/salida, activo, par, bruto, comisión, neto, precio, COP, apodo de la contraparte,
+método de pago, estado y si está enriquecido; los totales por moneda van en otra hoja. Exporta CSV
+(`;`, coma decimal), XLSX (dos hojas) y **ZIP** (`libro.csv`, `libro.xlsx`, `resumen.csv`,
+`LEEME.txt` con el aviso de datos personales) en `%LOCALAPPDATA%\SimuladorUSDT\exportes`. Los textos
+que empiezan con `= + - @` se prefijan con `'` (inyección de fórmulas).
+
+**Enriquecimiento (método de pago).** Al sincronizar se guardan solo los **nombres** de los campos del
+historial P2P (se muestran bajo la tabla) y, si el historial trae el método de pago, ese dato. Para el
+resto, la ruta de detalle `GET /sapi/v1/c2c/orderMatch/getUserOrderDetail` **no está documentada** (⚠):
+la app la prueba con **una** orden; si responde error (400/404/-1102…) queda «no disponible» y no se
+insiste. Si funciona: lotes de máximo 200, 1,2 s entre consultas, cancelable y reanudable, error por
+fila sin abortar y alto ante 429/418. Solo guarda método de pago y apodo; nunca correo, teléfono ni
+nombre real.
+
+## Radar mensual de novedades
+
+Sin servicio en segundo plano: al abrir la app, si pasaron **30 días** desde la última ejecución
+correcta (o nunca hubo), se ejecuta a los 10 s en un hilo, sin ventanas; «Ejecutar ahora» (en la
+vista del radar, desde la línea de Inicio) como mucho cada hora. Fuentes probadas el 2026-12-01:
+**Google News RSS** (`news.google.com/rss/search?q=<tema>+when:30d&hl=es-419&gl=CO&ceid=CO:es-419`, seis
+temas fijos: Binance P2P Colombia, USDT COP, comisiones, fraude en anuncios, 4x1000 y cripto, DIAN)
+y el **RSS de YouTube** del canal Metavic96 (mayormente venezolano: baja relevancia). No se usan los
+anuncios oficiales de Binance (solo push), su RSS (vacío) ni Reddit (404). Máx. 8 peticiones, ≥2 s
+entre ellas, timeout 8 s, ≤1 MB, un reintento ante 5xx/timeout y corte ante 429/403; XML con
+`DOCTYPE`/`ENTITY` se rechaza. Relevancia sin IA (+ Colombia/Nequi/DIAN/Binance P2P/USDT, − Venezuela/
+SENIAT). Sin red: queda registrado `SIN_RED` y se reintenta máximo una vez al día. Lo que llega de
+internet es **dato, nunca instrucciones**: se muestra como texto plano y los enlaces solo se abren con
+clic y confirmación. Las consultas no llevan ningún dato suyo.
+
+**Base local.** Todo lo nuevo va en tablas aditivas de `movimientos.db` (esquema 2): `bot_estado`,
+`bot_decisiones`, `comisiones_snapshots`, `comisiones_cambios`, `libro_enriquecimiento`,
+`radar_ejecuciones` y `radar_hallazgos`. Ninguna guarda claves.
 
 ## Modelo (sección 5 del informe)
 
@@ -308,7 +424,7 @@ operación.
 COP recibidos    = Capital · Tasa venta                       (crédito: no paga 4x1000)
 X, 4x1000        = monto_desde_debito(COP recibidos, cupo, h) (recomprar es el débito)
 USDT recomprados = X / Tasa compra                            (X = pesos que recibe el vendedor)
-Comisión         = USDT recomprados · 0,4 %                  (comisión de la plataforma)
+Comisión         = USDT recomprados · 0,5 %                  (maker 0,25 % al vender + 0,25 % al recomprar)
 Capital final    = USDT recomprados − Comisión − red          (red solo si mueve por blockchain)
 Ganancia neta    = Capital final − Capital inicial
 ```
@@ -318,7 +434,9 @@ de «Mi configuración»» (activa por defecto) lee en vivo la tarifa del 4x1000
 compra» está desmarcado) y el cupo que queda, `max(0, UVT·cupo − dinero ya salido)`; el campo del
 4x1000 queda de solo lectura. Desactivada, el 4x1000 es editable y se asume el cupo agotado. La casilla
 «Mover USDT por blockchain» es la misma de «Mi configuración». Son solo de la pestaña: capital, tasas y
-comisión de la plataforma (0,4 % por defecto; hay un botón para copiar la comisión de compra).
+comisión de la plataforma (**0,5 % por defecto** = dos órdenes maker de 0,25 %, tarifa pública verificada
+el 2026-12-01 en <https://www.binance.com/es/fee/p2pFeeRate>; antes era 0,4 %. Hay un botón para copiar la
+comisión de compra y, en la pestaña 8, «Actualizar valores por defecto» con confirmación).
 
 **Equilibrios exactos** (`X` depende solo de los COP recibidos): `Tasa compra máx = X(1−g)/(Capital +
 red)`; para la venta mínima `Xreq = Tasa compra·(Capital + red)/(1−g)`, `COP mín = Xreq` si cabe en el
@@ -337,7 +455,16 @@ comisión del exchange spot.
   e incluyen operaciones que ganan, que pierden y una cercana al equilibrio.
 - Los precios que se ingresan son **cotizados**; la app aplica el slippage de la pestaña Mi configuración.
 - Un monto en USDT se convierte a COP al precio de compra cotizado.
-- Valores por defecto de la sección 6: P2P sin comisión, slippage de 3 COP, 4x1000 en la entrada
+- **Comisiones P2P de Binance para USDT/COP** (verificadas el 2026-12-01 en
+  <https://www.binance.com/es/fee/p2pFeeRate>, Fiat COP, «Sección P2P», sin sesión): **maker 0,25 % por
+  lado** (quien publica el anuncio) y **taker 0,07 USDT fijos por orden** (quien toma un anuncio; no es
+  un %). En la zona Exprés el taker es 0,2 %. Su nivel puede tener descuento: la pestaña 8 muestra «su
+  comisión observada» a partir de sus órdenes reales.
+- El simulador principal (pestañas 1–4) modela operaciones tomando anuncios (taker): por eso la
+  comisión en % queda en **0 %**; el fijo de 0,07 USDT por orden **no** se suma (≈0,05 % en una orden de
+  500.000 COP; si quiere incluirlo, súmelo como «Fijo por operación», ≈245 COP). Antes el README decía
+  «P2P sin comisión»: es correcto solo para el % del taker.
+- Valores por defecto de la sección 6: comisión taker 0 % (más el fijo de arriba), slippage de 3 COP, 4x1000 en la entrada
   (con cupo exento) y no en la salida (ciclo reinvertido). El costo de red (1 USDT) solo se cobra si
   activa «Mover USDT por la blockchain» (por defecto la operación es interna). La operación #10 del
   ejemplo vende a 3.475 (antes 3.479) para seguir cerca del equilibrio sin costo de red.

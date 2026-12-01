@@ -24,7 +24,8 @@ COLUMNAS_MAKER = (
     ("Tasa compra\n(COP/USDT) ✎", "Pesos por USDT a los que recompra (su anuncio en «Vender»). "
                                   "Menor que la de venta para ganar. ✎ Solo de esta pestaña.", "e"),
     ("USDT\nrecomprados", "Pesos pagados al vendedor (COP recibidos − 4x1000) ÷ tasa de compra.", "r"),
-    ("Comisión de\nla plataforma", "USDT recomprados × comisión de la plataforma (0,4 % por defecto).", "r"),
+    ("Comisión de\nla plataforma", "USDT recomprados × comisión de la plataforma (0,5 % por defecto: "
+                                    "maker 0,25 % en la venta + 0,25 % en la recompra).", "r"),
     ("Capital\nfinal (USDT)", "USDT recomprados − comisión de la plataforma − costo de red (si lo activa).", "r"),
     ("Ganancia\nneta (USDT)", "Capital final − capital inicial.", "r"),
 )
@@ -51,7 +52,7 @@ class MakerMixin:
         self.var_mk_capital = tk.StringVar(value="200")
         self.var_mk_venta = tk.StringVar(value="3.520")
         self.var_mk_compra = tk.StringVar(value="3.480")
-        self.var_mk_comision = tk.StringVar(value="0,4")
+        self.var_mk_comision = tk.StringVar(value=self._comision_maker_defecto())
         self.var_mk_gmf = tk.StringVar(value="0,4")
         self.var_mk_enlazar = tk.BooleanVar(value=True)
         self.var_mk_cupo = tk.StringVar()
@@ -160,6 +161,17 @@ class MakerMixin:
             row=4, column=0, columnspan=5, sticky="w", pady=(4, 0))
 
     # ------------------------------------------------------------------ lógica
+    def _comision_maker_defecto(self) -> str:
+        """Comisión del ciclo (venta + recompra como maker) según las tarifas vigentes guardadas
+        (vigilante de comisiones) o las de respaldo verificadas el 2026-12-01: 0,25 % × 2 = 0,5 %."""
+        try:
+            from .. import comisiones, movimientos
+            tarifas = comisiones.VigilanteComisiones(movimientos.BaseMovimientos()).tarifas_vigentes()
+        except Exception:  # base dañada o bloqueada: respaldo
+            from .. import comisiones
+            tarifas = comisiones.TARIFAS_RESPALDO
+        return comisiones.fmt_num(tarifas.maker_ciclo_pct, 0)
+
     def _maker_usar_comision(self):
         """Copia la comisión de la plataforma al comprar de «Mi configuración»."""
         self.var_mk_comision.set(str(self.vars_param["comision_compra_pct"].get()))

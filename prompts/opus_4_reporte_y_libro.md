@@ -1,0 +1,18 @@
+# Opus · Prompt 4 de 6 — Reporte resumido y Libro Contable USDT/COP
+
+Eres Opus. Proyecto: simulador USDT/COP (Python 3.14, tkinter, `unittest`). Lee primero `investigacion/investigacion_bot_p2p.md`, sección 4 (y 0, 6); es la especificación. Lo ⚠ confírmalo con una prueba, no lo des por hecho.
+
+**Reglas comunes:** solo lectura; todo en `Decimal`, redondeo solo al mostrar; sin red en las pruebas; ningún dato personal ni secreto en logs/commits; si algo no cuadra con el código real, dilo.
+
+## Qué hacer
+1. `simulador/reporte.py`: dado un rango de fechas (zona fija −05:00 `ZONA_CO`, inicio 00:00 a fin 23:59:59.999) y moneda COP, calcula desde `movimientos.db` (`fuente='p2p'`, `estado_final=1`, `cuenta_en_totales=1`, par USDT/COP): total de órdenes, compras, ventas, USDT comprado/vendido (bruto), comisión, USDT neto comprado/vendido, COP pagado y recibido, **balance en COP (flujo de caja, no ganancia)**, tasa promedio de compra y de venta (ponderadas: ΣCOP/ΣUSDT), spread %, USDT en inventario y **ganancia realizada en USDT** con la fórmula de la sección 4.1 mostrada en pantalla. 4x1000 como ítem opcional aparte. Rangos vacíos, solo compras o solo ventas no deben fallar.
+2. `simulador/libro.py`: Libro Contable sobre `movimientos` + tabla aditiva `libro_enriquecimiento(uid PK, metodo_pago, detalle_json_reducido, intentos, ultimo_error, actualizado_ms)`. Columnas: `fecha_col, uid, fuente, tipo, entrada_salida, activo, par, monto_bruto, comision, monto_neto, precio, cop_bruto, contraparte_apodo, metodo_pago, estado, enriquecido`. Sin duplicados por `uid`. Totales por moneda en hoja aparte, sin mezclar monedas.
+3. **Exportación:** CSV (`;`, coma decimal, ya existe), XLSX (`exportar_xlsx` existente) y **ZIP** (`zipfile`) con `libro.csv`, `libro.xlsx`, `resumen.csv` y `LEEME.txt` (rango, fecha de generación, aviso de datos personales). **Neutraliza inyección de fórmulas:** apodos que empiecen con `= + - @` se prefijan con `'`. Carpeta por defecto `%LOCALAPPDATA%\SimuladorUSDT\exportes\` (fuera de OneDrive y Git).
+4. **Enriquecimiento (descubrimiento seguro, sección 4.3):** (a) primero extrae del historial P2P ya descargado los campos adicionales presentes e **imprime solo las CLAVES, nunca los valores**; (b) prueba una ruta de detalle de orden con **1 orden** (`/sapi/v1/c2c/orderMatch/getUserOrderDetail` solo aparece en un foro ⚠); si da error, marca «no disponible» y detén el enriquecimiento sin reintentar; (c) si funciona, agrega SOLO esa ruta a la lista blanca de lectura y procesa por lotes: ≥1,2 s entre llamadas, máx. 200 por ejecución, cancelable y reanudable, error por fila sin abortar, `429/418` → parar y avisar, barra de progreso (patrón de `Sincronizador`). Guarda solo método de pago y apodo; **no** correo, teléfono ni nombre real.
+5. **Comisiones reales:** el campo `commission` de P2P puede mostrar maker 0,25 % o taker 0,07 USDT fijos (ver memoria `comisiones-p2p-binance-cop`); el reporte usa lo que traen las órdenes, no una suposición.
+
+## Pruebas (`pruebas/tests_reporte_libro.py`, sin red)
+Rango con 0 órdenes / solo compras / solo ventas / mixto, cuadre a mano de todas las métricas; comisión maker y taker; idempotencia (sincronizar y exportar dos veces no duplica); CSV/XLSX/ZIP generados y legibles; fórmulas neutralizadas; enriquecimiento con error en una fila, con 429 que detiene, cancelado y reanudado; ruta de detalle que devuelve 400/404 → «no disponible»; que no se guarde correo/teléfono/nombre real.
+
+## Entrega
+Archivos creados/modificados, resultado de `python -m unittest -v`, qué campos extra existen en el historial real (solo nombres) y si el detalle de orden funciona. No hagas commit.

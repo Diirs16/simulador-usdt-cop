@@ -1,7 +1,11 @@
 """Cliente firmado de Binance de SOLO LECTURA (usa :mod:`simulador.credenciales`).
 
-* Peticiones ``GET`` firmadas con HMAC-SHA256 (``signature`` sobre la query string), cabecera
-  ``X-MBX-APIKEY``, ``timestamp`` y ``recvWindow``.
+* Peticiones ``GET`` firmadas (``signature`` sobre la query string), cabecera ``X-MBX-APIKEY``,
+  ``timestamp`` y ``recvWindow``. Tres tipos de clave (ver :func:`firmar`): HMAC-SHA256 (hex),
+  Ed25519 (firma «pura» del payload, base64 percent-encoded) y RSA (PKCS#1 v1.5 + SHA-256,
+  base64 percent-encoded).
+* :func:`probar_credenciales` hace una prueba segura paso a paso (solo lectura) para el botón
+  «Probar credenciales».
 * Antes de cualquier consulta se verifican los permisos de la clave con
   ``GET /sapi/v1/account/apiRestrictions``. Si la clave puede retirar, operar (spot, margen,
   futuros, opciones) o transferir, **se rechaza** (:class:`ErrorPermisosPeligrosos`) y no se usa.
@@ -20,10 +24,12 @@ precios públicos y el ingreso manual siguen funcionando igual.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import base64
+from dataclasses import dataclass, field
 import hashlib
 import hmac
 import json
+import re
 import socket
 import time
 import urllib.error
@@ -51,6 +57,11 @@ RUTAS_GET_LECTURA = frozenset({RUTA_RESTRICCIONES, RUTA_CUENTA, RUTA_DEPOSITOS, 
                                RUTA_TRANSFERENCIAS})
 #: ``get-funding-asset`` es POST en Binance pero solo lee saldos de la billetera de Fondos.
 RUTAS_POST_LECTURA = frozenset({RUTA_FONDOS})
+#: Detalle de una orden P2P (⚠ NO documentada: solo aparece en un foro). Es una CONSULTA, pero va
+#: aparte de :data:`RUTAS_GET_LECTURA` porque no está verificada: solo la usa :meth:`detalle_p2p`
+#: (enriquecimiento del Libro), que se prueba primero con UNA orden y se desactiva si falla.
+RUTA_DETALLE_P2P = "/sapi/v1/c2c/orderMatch/getUserOrderDetail"
+RUTAS_GET_DETALLE = frozenset({RUTA_DETALLE_P2P})
 #: Binance rechaza con este código si el reloj del equipo va >1 s adelantado o fuera de recvWindow.
 CODIGO_DESFASE_HORA = -1021
 RECV_WINDOW_MS = 5000
@@ -82,8 +93,31 @@ class ErrorPermisosPeligrosos(ErrorConsulta):
     """La clave tiene permisos de retiro/trading/transferencia: no se usa."""
 
 
-def firmar(secret: str, query: str) -> str:
-    """HMAC-SHA256 en hexadecimal de ``query`` con ``secret`` (esquema de firma de Binance)."""
+def firmar(cred, query: str) -> str:
+    """Firma ``query`` como la pide Binance, lista para ir en ``&signature=``.
+
+    * ``cred`` texto (Secret) o :class:`Credenciales` HMAC: HMAC-SHA256 en hexadecimal.
+    * Ed25519: ``Ed25519PrivateKey.sign(payload)`` («puro», sin pre-hash), base64 y
+      percent-encode (``urllib.parse.quote(b64, safe="")``).
+    * RSA: RSASSA-PKCS1-v1_5 con SHA-256, base64 y percent-encode.
+    """
+    if isinstance(cred, str):
+        return _hmac_hex(cred, query)
+    if not isinstance(cred, cr.Credenciales):
+        raise TypeError("se esperaba un Secret o un objeto Credenciales")
+    if cred.tipo == cr.TIPO_HMAC:
+        return _hmac_hex(cred.api_secret, query)
+    payload = query.encode("utf-8")
+    if cred.tipo == cr.TIPO_ED25519:
+        firma = cred._clave_privada.sign(payload)
+    else:
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import padding
+        firma = cred._clave_privada.sign(payload, padding.PKCS1v15(), hashes.SHA256())
+    return urllib.parse.quote(base64.b64encode(firma).decode("ascii"), safe="")
+
+
+def _hmac_hex(secret: str, query: str) -> str:
     return hmac.new(secret.encode("utf-8"), query.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
@@ -233,7 +267,8 @@ class ClienteBinanceSoloLectura:
         return self._firmado("POST", ruta, params)
 
     def _firmado(self, metodo: str, ruta: str, params: dict | None):
-        permitidas = {"GET": RUTAS_GET_LECTURA, "POST": RUTAS_POST_LECTURA}.get(metodo, frozenset())
+        permitidas = {"GET": RUTAS_GET_LECTURA | RUTAS_GET_DETALLE,
+                      "POST": RUTAS_POST_LECTURA}.get(metodo, frozenset())
         if ruta not in permitidas:  # nunca se firma nada fuera de la lista blanca de lectura
             raise ValueError(f"Ruta no permitida para {metodo}: {ruta}")
         try:
@@ -254,7 +289,7 @@ class ClienteBinanceSoloLectura:
         p["recvWindow"] = self.recv_window_ms
         p["timestamp"] = int(self._reloj() * 1000) + self.desfase_ms
         query = urllib.parse.urlencode(p)
-        url = f"{self._url_base}{ruta}?{query}&signature={firmar(self._cred.api_secret, query)}"
+        url = f"{self._url_base}{ruta}?{query}&signature={firmar(self._cred, query)}"
         cabeceras = {"X-MBX-APIKEY": self._cred.api_key, "Accept": "application/json",
                      "User-Agent": "SimuladorUSDT-educativo/1.0"}
         try:
@@ -263,7 +298,7 @@ class ClienteBinanceSoloLectura:
             else:
                 cuerpo = self._transporte(url, cabeceras, self.timeout, metodo=metodo)
         except ErrorConsulta as e:
-            raise type(e)(cr.sanitizar(str(e), self._cred.api_key, self._cred.api_secret)) from None
+            raise type(e)(cr.sanitizar(str(e), *self._cred._sensibles())) from None
         except Exception as e:  # transporte inesperado: no se arrastra la excepción original
             raise ErrorConsulta(cr.sanitizar(f"Error inesperado ({e.__class__.__name__})")) from None
         finally:
@@ -274,7 +309,7 @@ class ClienteBinanceSoloLectura:
             raise ErrorConsulta("Respuesta no es JSON válido (posible bloqueo o página de verificación)") from None
         if isinstance(datos, dict) and isinstance(datos.get("code"), int) and datos["code"] < 0:
             raise ErrorConsulta(cr.sanitizar(f"Binance code={datos['code']}: {str(datos.get('msg', ''))[:160]}",
-                                             self._cred.api_key, self._cred.api_secret))
+                                             *self._cred._sensibles()))
         return datos
 
     def verificar_permisos(self) -> PermisosClave:
@@ -358,6 +393,21 @@ class ClienteBinanceSoloLectura:
             if len(lote) < filas_pagina or (isinstance(total, int) and len(filas) >= total):
                 break
         return filas
+
+    def detalle_p2p(self, numero_orden: str) -> dict:
+        """Detalle de UNA orden P2P (⚠ ruta no documentada). Devuelve el objeto ``data`` crudo; quien lo
+        use debe reducirlo (ver :func:`simulador.libro.reducir_detalle`) y no guardar datos personales."""
+        numero = str(numero_orden)
+        if not numero.isalnum() or not numero.isascii() or len(numero) > 40:
+            raise ValueError("número de orden inválido")
+        self._exigir_lectura()
+        d = self._get_firmado(RUTA_DETALLE_P2P, {"adOrderNo": numero})
+        if not isinstance(d, dict) or d.get("success") is False:
+            raise ErrorConsulta("Detalle de orden P2P con error o formato inesperado.")
+        datos = d.get("data", d)
+        if not isinstance(datos, dict):
+            raise ErrorConsulta("Detalle de orden P2P con formato inesperado.")
+        return datos
 
     def mis_trades(self, simbolo: str, desde_id: int = 0, limite: int = 1000) -> list[dict]:
         """Operaciones Spot de ``simbolo`` desde el id ``desde_id`` (paginación por ``fromId``)."""
@@ -474,3 +524,164 @@ def verificar_configuracion(ruta=None, almacen=None, transporte=None, url_base: 
         return EstadoCredenciales(True, False, cr.sanitizar(f"Credenciales de Binance: no se pudo verificar: {e}"))
     except Exception as e:
         return EstadoCredenciales(True, False, cr.sanitizar(f"Credenciales de Binance: error inesperado ({e.__class__.__name__})."))
+
+
+# ---------------------------------------------------------------------------
+# «Probar credenciales»: prueba segura paso a paso (solo lectura)
+# ---------------------------------------------------------------------------
+
+PASO_DESCIFRAR = "Descifrar en memoria"
+PASO_HORA = "Hora de Binance (desfase del reloj)"
+PASO_PERMISOS = "Permisos (apiRestrictions)"
+PASO_CUENTA = "Lectura mínima (/api/v3/account)"
+PASOS_PRUEBA = (PASO_DESCIFRAR, PASO_HORA, PASO_PERMISOS, PASO_CUENTA)
+#: Desfase a partir del cual se avisa (Binance rechaza si el reloj va >1 s adelantado).
+DESFASE_AVISO_MS = 1000
+
+_RE_CODIGO = re.compile(r"code=(-?\d+)")
+_RE_HTTP = re.compile(r"HTTP (\d{3})")
+
+
+@dataclass(frozen=True)
+class PasoPrueba:
+    nombre: str
+    ok: bool | None          # None = no se ejecutó (falló un paso anterior)
+    detalle: str
+
+
+@dataclass(frozen=True)
+class ResultadoPrueba:
+    """Resultado de :func:`probar_credenciales`. Nunca contiene firma, query firmada, PEM ni
+    la respuesta de Binance: solo indicadores, la key enmascarada y una causa legible."""
+
+    tipo: str | None
+    key_enmascarada: str
+    pasos: tuple[PasoPrueba, ...]
+    desfase_ms: int | None
+    causa: str
+    solo_lectura: bool = False
+    restringida_ip: bool | None = None
+    activos_con_saldo: int | None = None
+    codigos: tuple[str, ...] = field(default_factory=tuple)
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.pasos) and all(p.ok for p in self.pasos)
+
+    def texto(self) -> str:
+        """Resumen multilínea apto para mostrar (ya sanitizado)."""
+        tipo = cr.NOMBRES_TIPO.get(self.tipo, "desconocido") if self.tipo else "—"
+        lineas = [f"Prueba de credenciales: {'✓ todo correcto' if self.ok else '✗ con problemas'} · "
+                  f"tipo {tipo} · key {self.key_enmascarada}"]
+        for p in self.pasos:
+            marca = "✓" if p.ok else ("✗" if p.ok is False else "·")
+            lineas.append(f"  {marca} {p.nombre}: {p.detalle}")
+        if self.causa:
+            lineas.append(f"Causa: {self.causa}")
+        return cr.sanitizar("\n".join(lineas))
+
+
+def causa_legible(error) -> str:
+    """Traduce un error de Binance (texto o excepción) a una causa entendible."""
+    texto = str(error)
+    if isinstance(error, ErrorPermisosPeligrosos):
+        return cr.sanitizar(texto)
+    codigo = _RE_CODIGO.search(texto)
+    http = _RE_HTTP.search(texto)
+    c = codigo.group(1) if codigo else None
+    h = http.group(1) if http else None
+    if c == "-1022":
+        return ("Firma rechazada (-1022): la clave privada no corresponde a la API Key registrada en "
+                "Binance, o eligió un tipo de clave distinto (HMAC / Ed25519 / RSA).")
+    if c == str(CODIGO_DESFASE_HORA):
+        return ("Hora del equipo desfasada (-1021): sincronice el reloj de Windows (Configuración → Hora "
+                "→ Sincronizar ahora); la app ya intentó corregirlo una vez.")
+    if c == "-2015":
+        return ("Clave inválida, IP no autorizada o sin permiso de lectura (-2015): revise en Binance "
+                "(Gestión de API) que la clave exista, tenga «Habilitar lectura» y, si la restringió "
+                "por IP, que incluya la IP de este equipo.")
+    if c == "-2014":
+        return "Formato de la API Key inválido (-2014): vuelva a guardarla."
+    if h == "401":
+        return "HTTP 401: Binance no reconoce la clave (inválida, revocada o sin permiso de lectura)."
+    if h in ("418", "429"):
+        return (f"HTTP {h}: demasiadas consultas; Binance bloqueó temporalmente. Espere unos minutos "
+                "antes de volver a probar.")
+    if h == "403":
+        return "HTTP 403: acceso bloqueado (restricción de IP, regional o anti-bot)."
+    if "Tiempo de espera" in texto:
+        return "Binance no respondió a tiempo (red lenta o caída). Intente de nuevo."
+    if "Sin conexión" in texto or "Error de red" in texto:
+        return "Sin conexión a internet o DNS caído."
+    return cr.sanitizar(texto)[:300]
+
+
+def probar_credenciales(ruta=None, almacen=None, transporte=None, url_base: str = URL_BASE,
+                        timeout: float = TIMEOUT_S, reloj=time.time) -> ResultadoPrueba:
+    """Prueba la clave guardada paso a paso, solo con consultas de lectura. Nunca lanza.
+
+    1. Descifra en memoria. 2. ``GET /api/v3/time`` (público) y desfase del reloj.
+    3. ``apiRestrictions`` (solo lectura / IP). 4. ``GET /api/v3/account`` con
+    ``omitZeroBalances``. Si un paso falla, los siguientes quedan «no ejecutado».
+    """
+    pasos: list[PasoPrueba] = []
+    codigos: list[str] = []
+
+    def resultado(cred, causa, desfase=None, permisos=None, activos=None):
+        nombres_hechos = {p.nombre for p in pasos}
+        resto = tuple(PasoPrueba(n, None, "no ejecutado") for n in PASOS_PRUEBA if n not in nombres_hechos)
+        return ResultadoPrueba(
+            tipo=getattr(cred, "tipo", None), key_enmascarada=getattr(cred, "key_enmascarada", cr.MASCARA),
+            pasos=tuple(pasos) + resto, desfase_ms=desfase, causa=cr.sanitizar(causa),
+            solo_lectura=bool(permisos and permisos.solo_lectura),
+            restringida_ip=None if permisos is None else permisos.restringida_ip,
+            activos_con_saldo=activos, codigos=tuple(codigos))
+
+    def anotar_error(e):
+        m = _RE_CODIGO.search(str(e)) or _RE_HTTP.search(str(e))
+        if m:
+            codigos.append(m.group(0))
+
+    # 1. Descifrar
+    try:
+        cred = cr.cargar_credenciales(ruta, almacen)
+    except cr.ErrorCredenciales as e:
+        pasos.append(PasoPrueba(PASO_DESCIFRAR, False, "no se pudo"))
+        return resultado(None, str(e))
+    except Exception as e:
+        pasos.append(PasoPrueba(PASO_DESCIFRAR, False, "error inesperado"))
+        return resultado(None, f"Error inesperado ({e.__class__.__name__}).")
+    pasos.append(PasoPrueba(PASO_DESCIFRAR, True, f"{cred.nombre_tipo}, key {cred.key_enmascarada}"))
+    cliente = ClienteBinanceSoloLectura(cred, transporte, url_base, timeout, reloj=reloj)
+
+    # 2. Hora
+    try:
+        desfase = cliente.sincronizar_hora()
+    except Exception as e:
+        anotar_error(e)
+        pasos.append(PasoPrueba(PASO_HORA, False, "sin respuesta"))
+        return resultado(cred, causa_legible(e))
+    aviso = (" (el reloj del equipo está desfasado; la app lo compensa, pero conviene sincronizarlo)"
+             if abs(desfase) > DESFASE_AVISO_MS else "")
+    pasos.append(PasoPrueba(PASO_HORA, True, f"desfase {desfase:+d} ms{aviso}"))
+
+    # 3. Permisos
+    try:
+        permisos = cliente.verificar_permisos()
+    except Exception as e:
+        anotar_error(e)
+        pasos.append(PasoPrueba(PASO_PERMISOS, False, "rechazado" if isinstance(e, ErrorPermisosPeligrosos)
+                                else "falló"))
+        return resultado(cred, causa_legible(e), desfase)
+    ip = "restringida por IP" if permisos.restringida_ip else "SIN restricción de IP (recomendado restringirla)"
+    pasos.append(PasoPrueba(PASO_PERMISOS, True, f"solo lectura, {ip}"))
+
+    # 4. Lectura mínima
+    try:
+        balances = cliente.saldos_spot()
+    except Exception as e:
+        anotar_error(e)
+        pasos.append(PasoPrueba(PASO_CUENTA, False, "falló"))
+        return resultado(cred, causa_legible(e), desfase, permisos)
+    pasos.append(PasoPrueba(PASO_CUENTA, True, f"ok ({len(balances)} activo(s) con saldo en Spot)"))
+    return resultado(cred, "", desfase, permisos, len(balances))

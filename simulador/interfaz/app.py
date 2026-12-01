@@ -5,8 +5,12 @@ Uso (desde la carpeta del proyecto):
     python -m simulador --smoke    prueba automática de punta a punta (sin red) y se cierra
 
 Pestañas: Inicio, 1 · Mi configuración, 2 · Precios del mercado, 3 · Mis operaciones,
-4 · Resultados, 5 · Gráficos, 6 · Maker (COP), 7 · Mi cuenta y movimientos y Ayuda. Las fórmulas están en ``simulador/motor.py``
+4 · Resultados, 5 · Gráficos, 6 · Maker (COP), 7 · Mi cuenta y movimientos, 8 · Bot P2P (asistente de
+precios en simulación), 9 · Reporte y Libro y Ayuda. Las fórmulas están en ``simulador/motor.py``
 (sección 5 de ``investigacion/investigacion_dolar.md``).
+
+Al abrir (salvo en ``--smoke``): a los 5 s se revisan las comisiones P2P (y cada 6 h mientras esté
+abierta) y a los 10 s el radar mensual si ya pasaron 30 días; todo en hilos, sin ventanas.
 
 Aviso: herramienta educativa. No es asesoría financiera, tributaria ni legal.
 """
@@ -26,16 +30,19 @@ from .pestana_config import ConfigMixin
 from .pestana_cuenta import CuentaMixin
 from .pestana_graficos import GraficosMixin
 from .pestana_inicio import AyudaMixin, InicioMixin
+from .pestana_bot import BotMixin
+from .pestana_libro import LibroMixin
 from .pestana_maker import MakerMixin
 from .pestana_mercado import MercadoMixin
+from .pestana_radar import RadarMixin
 from .pestana_operaciones import OperacionesMixin
 from .pestana_resultados import ResultadosMixin
 from .smoke import SmokeMixin
 from .textos import AVISO_EDUCATIVO
 
 
-class App(InicioMixin, ConfigMixin, MercadoMixin, OperacionesMixin, ResultadosMixin, GraficosMixin,
-          MakerMixin, CuentaMixin, AyudaMixin, SmokeMixin, tk.Tk):
+class App(InicioMixin, RadarMixin, ConfigMixin, MercadoMixin, OperacionesMixin, ResultadosMixin,
+          GraficosMixin, MakerMixin, CuentaMixin, BotMixin, LibroMixin, AyudaMixin, SmokeMixin, tk.Tk):
     """Ventana principal. Cada pestaña vive en su propio módulo (mixins)."""
 
     N_OPERACIONES = 10
@@ -65,6 +72,8 @@ class App(InicioMixin, ConfigMixin, MercadoMixin, OperacionesMixin, ResultadosMi
         self._tab_graficos()
         self._tab_maker()
         self._tab_cuenta()
+        self._tab_bot()
+        self._tab_libro()
         self._tab_ayuda()
 
         self.var_estado = tk.StringVar(value="Listo.")
@@ -72,6 +81,12 @@ class App(InicioMixin, ConfigMixin, MercadoMixin, OperacionesMixin, ResultadosMi
                   padding=(12, 4)).pack(fill="x", side="bottom")
         self.bind("<F5>", lambda _e: self.analizar())
         self.after(150, self._revisar_cola)
+        self._refrescar_radar()
+        if not smoke:
+            from .. import comisiones, radar
+            self.after(comisiones.RETARDO_INICIO_S * 1000, self._revisar_comisiones_al_abrir)
+            self.after(60_000, self._tick_comisiones)
+            self.after(radar.RETARDO_INICIO_S * 1000, self._radar_al_abrir)
 
         # Primer cálculo con el ejemplo para que Inicio, Resultados y Gráficos no salgan vacíos.
         self.analizar(silencioso=True)
@@ -145,10 +160,22 @@ class App(InicioMixin, ConfigMixin, MercadoMixin, OperacionesMixin, ResultadosMi
                     self._mostrar_p2p(datos)
                 elif tipo == "credenciales":
                     self._mostrar_credenciales(datos)
+                elif tipo == "prueba_cred":
+                    self._mostrar_prueba_credenciales(datos)
                 elif tipo == "cuenta_progreso":
                     self._progreso_cuenta(datos)
                 elif tipo == "cuenta_fin":
                     self._fin_sync_cuenta(datos)
+                elif tipo == "bot_mercado":
+                    self._fin_diagnostico_bot(datos)
+                elif tipo == "comisiones":
+                    self._fin_revision_comisiones(datos)
+                elif tipo == "radar":
+                    self._fin_radar(datos)
+                elif tipo == "libro_progreso":
+                    self._progreso_libro(datos)
+                elif tipo == "libro_fin":
+                    self._fin_enriquecimiento(datos)
         except queue.Empty:
             pass
         self.after(150, self._revisar_cola)

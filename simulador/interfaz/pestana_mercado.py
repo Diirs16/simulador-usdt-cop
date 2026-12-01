@@ -53,6 +53,10 @@ class MercadoMixin:
         self.btn_verificar_cred = ttk.Button(barra_cred, text="Verificar clave",
                                              command=self.verificar_credenciales)
         self.btn_verificar_cred.pack(side="left")
+        self._probando_cred = False
+        self.btn_probar_cred = ttk.Button(barra_cred, text="Probar credenciales",
+                                          command=self.probar_credenciales)
+        self.btn_probar_cred.pack(side="left", padx=(6, 0))
         self.var_estado_cred = tk.StringVar(value=binance_privado.estado_local().texto)
         ttk.Label(barra_cred, textvariable=self.var_estado_cred, style="Nota.TLabel",
                   wraplength=1000, justify="left").pack(side="left", padx=12)
@@ -121,6 +125,27 @@ class MercadoMixin:
         self.var_estado_cred.set("Verificando la clave de Binance (permisos y saldo USDT)...")
         threading.Thread(target=lambda: self._cola.put(
             ("credenciales", binance_privado.verificar_configuracion(**kw))), daemon=True).start()
+
+    def probar_credenciales(self, **kw):
+        """Prueba paso a paso (descifrar, hora, permisos, lectura mínima) en un hilo aparte.
+
+        Muestra tipo de clave, key enmascarada, ✓/✗ por paso, desfase y causa; nunca la firma,
+        la query firmada, el PEM ni la respuesta de Binance."""
+        if self._probando_cred:
+            return
+        self._probando_cred = True
+        self.btn_probar_cred.state(["disabled"])
+        self.var_estado_cred.set("Probando credenciales (descifrar → hora → permisos → lectura)...")
+        threading.Thread(target=lambda: self._cola.put(
+            ("prueba_cred", binance_privado.probar_credenciales(**kw))), daemon=True).start()
+
+    def _mostrar_prueba_credenciales(self, res: binance_privado.ResultadoPrueba):
+        self._probando_cred = False
+        self.btn_probar_cred.state(["!disabled"])
+        self.ultima_prueba_cred = res
+        self.var_estado_cred.set(res.texto())
+        self._estado("Credenciales: prueba correcta." if res.ok else
+                     "Credenciales: la prueba encontró problemas (ver «2 · Precios del mercado»).")
 
     def _mostrar_credenciales(self, estado: binance_privado.EstadoCredenciales):
         self._verificando_cred = False

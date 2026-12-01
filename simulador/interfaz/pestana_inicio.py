@@ -36,6 +36,7 @@ class InicioMixin:
 
         pasos = ttk.Frame(tab)
         pasos.pack(fill="x")
+        self._bandas_inicio(tab, antes_de=pasos)   # radar y comisiones: solo aparecen si hay novedades
         for c in range(len(PASOS)):
             pasos.columnconfigure(c, weight=1, uniform="pasos")
         for c, (numero, titulo, texto, destino) in enumerate(PASOS):

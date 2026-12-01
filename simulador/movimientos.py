@@ -24,7 +24,8 @@
 from __future__ import annotations
 
 import csv
-from contextlib import closing
+from contextlib import closing, contextmanager
+import json
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -40,7 +41,9 @@ from . import credenciales as cr
 from .api import ErrorConsulta
 
 VAR_DIR_DATOS = "SIMULADOR_DIR_DATOS"
-VERSION_ESQUEMA = "1"
+#: Versión del esquema. «2» agrega (solo con CREATE ... IF NOT EXISTS, nunca altera lo existente)
+#: las tablas del asistente P2P, del vigilante de comisiones, del Libro Contable y del radar.
+VERSION_ESQUEMA = "2"
 #: Hora de Colombia (UTC−5, sin horario de verano). Sin ``zoneinfo``: en Windows necesita ``tzdata``.
 ZONA_CO = timezone(timedelta(hours=-5), "COT")
 
@@ -283,6 +286,28 @@ def normalizar_p2p(d: dict) -> list[Movimiento]:
                  rol=_texto(d.get("advertisementRole"), 10))]
 
 
+#: Campos donde Binance puede traer el método de pago de una orden P2P (⚠ no documentado).
+CLAVES_METODO_PAGO = ("payMethodName", "tradeMethodName", "payType", "payMethod")
+
+
+def metodo_pago_de(d) -> str | None:
+    """Método de pago de un registro P2P (historial o detalle) si viene; si no, ``None``."""
+    if not isinstance(d, dict):
+        return None
+    for clave in CLAVES_METODO_PAGO:
+        v = d.get(clave)
+        if isinstance(v, str) and v.strip():
+            return _texto(v, 60)
+    for clave in ("payMethods", "tradeMethods"):
+        lista = d.get(clave)
+        if isinstance(lista, list):
+            nombres = [metodo_pago_de(x) or (x.get("identifier") if isinstance(x, dict) else None) for x in lista]
+            nombres = [n for n in nombres if isinstance(n, str) and n]
+            if nombres:
+                return _texto(", ".join(dict.fromkeys(nombres)), 60)
+    return None
+
+
 def normalizar_trade(d: dict, simbolo: str, base: str, cotizada: str) -> list[Movimiento]:
     """Una operación Spot = dos piernas (base y cotizada); la comisión va en la pierna de su moneda."""
     compra = d.get("isBuyer")
@@ -455,6 +480,80 @@ CREATE TABLE IF NOT EXISTS saldos (
 );
 """
 
+#: Esquema 2 (aditivo). Ninguna tabla guarda secretos; montos como texto ``Decimal``.
+ESQUEMA_V2 = """
+CREATE TABLE IF NOT EXISTS bot_estado (
+    id                    INTEGER PRIMARY KEY CHECK (id = 1),
+    errores_consecutivos  INTEGER NOT NULL DEFAULT 0,
+    ultima_consulta_ok_ms INTEGER,
+    ultimo_error          TEXT,
+    ultima_decision       TEXT,
+    frecuencia_efectiva_s INTEGER,
+    freno_activo          INTEGER NOT NULL DEFAULT 0,
+    emergencia_activa     INTEGER NOT NULL DEFAULT 0,
+    actualizado_ms        INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_decisiones (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    decidido_ms     INTEGER NOT NULL,
+    modo            TEXT NOT NULL,
+    precio_actual   TEXT,
+    precio_final    TEXT,
+    accion          TEXT NOT NULL,
+    posicion        INTEGER,
+    resumen         TEXT NOT NULL,
+    simulado        INTEGER NOT NULL DEFAULT 1 CHECK (simulado = 1)
+);
+CREATE TABLE IF NOT EXISTS comisiones_snapshots (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    consulta_ms     INTEGER NOT NULL,
+    hash            TEXT NOT NULL,
+    contenido_json  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS comisiones_cambios (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    detectado_ms    INTEGER NOT NULL,
+    activo          TEXT NOT NULL,
+    area            TEXT NOT NULL,
+    campo           TEXT NOT NULL,
+    anterior        TEXT,
+    nuevo           TEXT,
+    visto           INTEGER NOT NULL DEFAULT 0 CHECK (visto IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS libro_enriquecimiento (
+    uid                   TEXT PRIMARY KEY,
+    metodo_pago           TEXT,
+    detalle_json_reducido TEXT,
+    intentos              INTEGER NOT NULL DEFAULT 0,
+    ultimo_error          TEXT,
+    actualizado_ms        INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS radar_ejecuciones (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    inicio_ms       INTEGER NOT NULL,
+    fin_ms          INTEGER,
+    tipo            TEXT NOT NULL CHECK (tipo IN ('AUTO','MANUAL')),
+    estado          TEXT NOT NULL CHECK (estado IN ('OK','PARCIAL','SIN_RED','ERROR')),
+    fuentes_ok      INTEGER NOT NULL DEFAULT 0,
+    fuentes_fallo   INTEGER NOT NULL DEFAULT 0,
+    nuevos          INTEGER NOT NULL DEFAULT 0,
+    mensaje         TEXT
+);
+CREATE TABLE IF NOT EXISTS radar_hallazgos (
+    uid             TEXT PRIMARY KEY,
+    consulta_ms     INTEGER NOT NULL,
+    publicado_ms    INTEGER,
+    fuente          TEXT NOT NULL,
+    canal           TEXT,
+    tema            TEXT,
+    titulo          TEXT NOT NULL,
+    resumen         TEXT,
+    url             TEXT NOT NULL,
+    relevancia      INTEGER NOT NULL CHECK (relevancia BETWEEN 0 AND 100),
+    visto           INTEGER NOT NULL DEFAULT 0 CHECK (visto IN (0,1))
+);
+"""
+
 _COLUMNAS = ("uid", "fuente", "id_ref", "fecha_ms", "direccion", "categoria", "activo", "par",
              "monto_bruto", "comision", "moneda_comision", "monto_neto", "precio", "monto_contra",
              "moneda_contra", "contraparte", "red", "txid", "rol", "estado", "estado_final",
@@ -544,10 +643,38 @@ class BaseMovimientos:
         con.execute("PRAGMA journal_mode=WAL")
         con.execute("PRAGMA foreign_keys=ON")
         con.executescript(ESQUEMA)
-        con.execute("INSERT OR IGNORE INTO meta (clave, valor) VALUES ('version_esquema', ?)",
-                    (VERSION_ESQUEMA,))
+        con.executescript(ESQUEMA_V2)
+        # Esquema 2: se sube la versión (nunca se baja) y se deja la marca «esquema».
+        for clave in ("version_esquema", "esquema"):
+            con.execute("INSERT INTO meta (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE "
+                        "SET valor = excluded.valor WHERE CAST(meta.valor AS INTEGER) < "
+                        "CAST(excluded.valor AS INTEGER)", (clave, VERSION_ESQUEMA))
         con.commit()
         return con
+
+    # ------------------------------------------------------------- acceso para otros módulos
+    @contextmanager
+    def transaccion(self):
+        """Conexión en una transacción (commit al salir, rollback si hay error). Crea la base."""
+        with self._lock, closing(self._conectar()) as con, con:
+            yield con
+
+    def leer_sql(self, sql: str, params=()) -> list[sqlite3.Row]:
+        """Lectura parametrizada; si la base no existe devuelve vacío sin crearla."""
+        return self._leer(sql, params)
+
+    def leer_meta(self, clave: str) -> str | None:
+        filas = self._leer("SELECT valor FROM meta WHERE clave = ?", (clave,))
+        return filas[0][0] if filas else None
+
+    def escribir_meta(self, valores: dict[str, str | int | None]) -> None:
+        with self.transaccion() as con:
+            for clave, valor in valores.items():
+                if valor is None:
+                    con.execute("DELETE FROM meta WHERE clave = ?", (clave,))
+                else:
+                    con.execute("INSERT INTO meta (clave, valor) VALUES (?, ?) ON CONFLICT(clave) "
+                                "DO UPDATE SET valor = excluded.valor", (clave, str(valor)))
 
     # ------------------------------------------------------------- escritura
     def guardar(self, movs: list[Movimiento], cursor: tuple[str, int | None, str | None] | None = None
@@ -652,6 +779,37 @@ class BaseMovimientos:
         filas = self._leer("SELECT hasta_ms, ultimo_id FROM cursores WHERE fuente = ?", (fuente,))
         return (filas[0]["hasta_ms"], filas[0]["ultimo_id"]) if filas else None
 
+    def guardar_info_historial_p2p(self, claves, metodos: dict[str, str]) -> None:
+        """Une los nombres de campos vistos en el historial P2P (``meta.p2p_claves_historial``) y
+        guarda el método de pago que trae el propio historial en ``libro_enriquecimiento``."""
+        if not claves and not metodos:
+            return
+        ahora = self._ahora()
+        with self.transaccion() as con:
+            fila = con.execute("SELECT valor FROM meta WHERE clave = 'p2p_claves_historial'").fetchone()
+            try:
+                previas = set(json.loads(fila[0])) if fila else set()
+            except ValueError:
+                previas = set()
+            con.execute("INSERT INTO meta (clave, valor) VALUES ('p2p_claves_historial', ?) ON CONFLICT(clave) "
+                        "DO UPDATE SET valor = excluded.valor",
+                        (json.dumps(sorted(previas | set(claves)), ensure_ascii=False),))
+            con.executemany(
+                "INSERT INTO libro_enriquecimiento (uid, metodo_pago, detalle_json_reducido, intentos, "
+                "ultimo_error, actualizado_ms) VALUES (?, ?, ?, 0, NULL, ?) ON CONFLICT(uid) DO UPDATE SET "
+                "metodo_pago = COALESCE(libro_enriquecimiento.metodo_pago, excluded.metodo_pago), "
+                "actualizado_ms = excluded.actualizado_ms",
+                [(uid, m[:60], json.dumps({"origen": "historial", "metodo_pago": m[:60]}, ensure_ascii=False),
+                  ahora) for uid, m in metodos.items()])
+
+    def claves_historial_p2p(self) -> list[str]:
+        """Nombres (no valores) de los campos que trajo el historial P2P en las sincronizaciones."""
+        valor = self.leer_meta("p2p_claves_historial")
+        try:
+            return sorted(json.loads(valor)) if valor else []
+        except ValueError:
+            return []
+
     def ultima_sincronizacion(self) -> int | None:
         filas = self._leer("SELECT MAX(actualizado_ms) FROM cursores")
         return filas[0][0] if filas else None
@@ -736,6 +894,8 @@ class Sincronizador:
         self.simbolos_extra = tuple(simbolos_extra)
         self.res = ResultadoSync(True, "")
         self._activos: set[str] = set()
+        self._claves_p2p: set[str] = set()
+        self._metodos_p2p: dict[str, str] = {}
 
     # ------------------------------------------------------------- utilidades
     def _avisar(self, texto: str, fraccion: float):
@@ -764,6 +924,17 @@ class Sincronizador:
                     continue
                 raise
 
+    def _capturar_p2p(self, registros) -> None:
+        """Del historial P2P crudo guarda SOLO los nombres de los campos y, si viene, el método de pago
+        (nunca otros valores) para el Libro Contable."""
+        for r in registros:
+            if not isinstance(r, dict):
+                continue
+            self._claves_p2p |= {str(k)[:60] for k in r}
+            metodo = metodo_pago_de(r)
+            if metodo and r.get("orderNumber") not in (None, ""):
+                self._metodos_p2p[f"p2p:{r['orderNumber']}"] = metodo
+
     def _guardar(self, movs, omitidos, cursor):
         nuevos, act = self.base.guardar(movs, cursor)
         self.res.nuevos += nuevos
@@ -787,6 +958,8 @@ class Sincronizador:
             for a, b in _ventanas(self._inicio(fuente, maximo_atras_ms), self.ahora, dias):
                 self._avisar(f"{nombre}: {ms_a_texto(a)[:10]} a {ms_a_texto(b)[:10]}", fraccion)
                 registros = self._llamar(consulta, a, b, pesada=pesada)
+                if fuente.startswith("p2p"):
+                    self._capturar_p2p(registros)
                 movs, omitidos = normalizar_lista(registros, normalizador)
                 self._guardar(movs, omitidos, (fuente, b, None))
         except ErrorConsulta as e:
@@ -854,9 +1027,12 @@ class Sincronizador:
                  lambda a, b: c.transferencias("FUNDING_MAIN", a, b), normalizar_transferencia, 30, False,
                  179 * DIA_MS),
             ]
-            for i, (fuente, nombre, consulta, norm, dias, pesada, maximo) in enumerate(pasos):
-                self._fuente_por_ventanas(fuente, nombre, consulta, norm, dias,
-                                          0.05 + 0.8 * i / len(pasos), pesada, maximo)
+            try:
+                for i, (fuente, nombre, consulta, norm, dias, pesada, maximo) in enumerate(pasos):
+                    self._fuente_por_ventanas(fuente, nombre, consulta, norm, dias,
+                                              0.05 + 0.8 * i / len(pasos), pesada, maximo)
+            finally:
+                self.base.guardar_info_historial_p2p(self._claves_p2p, self._metodos_p2p)
             self._spot(0.88)
         except _Cancelado:
             self.res.ok, self.res.cancelado = False, True
@@ -935,17 +1111,40 @@ COLUMNAS_EXPORTAR = (
 )
 
 
-def exportar_csv(ruta, movs) -> None:
+#: Caracteres con los que Excel/LibreOffice empiezan una fórmula.
+_INICIO_FORMULA = ("=", "+", "-", "@", "\t", "\r")
+
+
+def neutralizar_formula(valor):
+    """Texto que empieza con ``= + - @`` (o tabulador) → se antepone ``'`` para que la hoja de
+    cálculo lo muestre como texto y no lo ejecute (inyección de fórmulas). Números: sin cambios."""
+    if isinstance(valor, str) and valor.startswith(_INICIO_FORMULA):
+        return "'" + valor
+    return valor
+
+
+def celda_csv(v) -> str:
+    """Valor para CSV en español: ``Decimal`` con coma decimal; texto neutralizado."""
+    if isinstance(v, Decimal):
+        return dec_txt(v).replace(".", ",")
+    if v is None:
+        return ""
+    return neutralizar_formula(str(v))
+
+
+def escribir_csv(ruta, encabezados, filas) -> None:
     """CSV con ``;`` y coma decimal (Excel en español), UTF-8 con BOM."""
     with open(ruta, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
-        w.writerow([c for c, _ in COLUMNAS_EXPORTAR])
-        for m in movs:
-            fila = []
-            for _, fn in COLUMNAS_EXPORTAR:
-                v = fn(m)
-                fila.append(dec_txt(v).replace(".", ",") if isinstance(v, Decimal) else (v or ""))
-            w.writerow(fila)
+        w.writerow(encabezados)
+        for fila in filas:
+            w.writerow([celda_csv(v) for v in fila])
+
+
+def exportar_csv(ruta, movs) -> None:
+    """CSV con ``;`` y coma decimal (Excel en español), UTF-8 con BOM."""
+    escribir_csv(ruta, [c for c, _ in COLUMNAS_EXPORTAR],
+                 ([fn(m) for _, fn in COLUMNAS_EXPORTAR] for m in movs))
 
 
 def _col(n: int) -> str:
@@ -964,7 +1163,14 @@ def _xml_texto(v) -> str:
 
 def exportar_xlsx(ruta, movs, hoja: str = "Movimientos") -> None:
     """XLSX mínimo con la biblioteca estándar (sin openpyxl): números como números, encabezado en negrita."""
-    filas = [[c for c, _ in COLUMNAS_EXPORTAR]] + [[fn(m) for _, fn in COLUMNAS_EXPORTAR] for m in movs]
+    escribir_xlsx(ruta, [(hoja, [c for c, _ in COLUMNAS_EXPORTAR],
+                          [[fn(m) for _, fn in COLUMNAS_EXPORTAR] for m in movs])])
+
+
+def _hoja_xml(encabezados, filas_datos) -> tuple[str, str]:
+    """(xml de la hoja, rango A1:…)."""
+    filas = [list(encabezados)] + [list(f) for f in filas_datos]
+    n_cols = max(1, len(encabezados))
     xml_filas = []
     for i, fila in enumerate(filas, start=1):
         celdas = []
@@ -972,22 +1178,56 @@ def exportar_xlsx(ruta, movs, hoja: str = "Movimientos") -> None:
             ref = f"{_col(j)}{i}"
             if isinstance(v, Decimal):
                 celdas.append(f'<c r="{ref}"><v>{dec_txt(v)}</v></c>')
+            elif isinstance(v, int) and not isinstance(v, bool):
+                celdas.append(f'<c r="{ref}"><v>{v}</v></c>')
             elif v not in (None, ""):
                 estilo = ' s="1"' if i == 1 else ""
+                texto = v if i == 1 else neutralizar_formula(str(v))
                 celdas.append(f'<c r="{ref}" t="inlineStr"{estilo}><is><t xml:space="preserve">'
-                              f'{_xml_texto(v)}</t></is></c>')
+                              f'{_xml_texto(texto)}</t></is></c>')
         xml_filas.append(f'<row r="{i}">{"".join(celdas)}</row>')
-    ultima = f"{_col(len(COLUMNAS_EXPORTAR) - 1)}{len(filas)}"
+    ultima = f"{_col(n_cols - 1)}{len(filas)}"
     hoja_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
         f'<dimension ref="A1:{ultima}"/>'
         '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/>'
         '</sheetView></sheetViews><cols><col min="1" max="1" width="20" customWidth="1"/>'
-        f'<col min="2" max="{len(COLUMNAS_EXPORTAR)}" width="15" customWidth="1"/></cols>'
+        f'<col min="2" max="{n_cols}" width="15" customWidth="1"/></cols>'
         f'<sheetData>{"".join(xml_filas)}</sheetData>'
         f'<autoFilter ref="A1:{ultima}"/></worksheet>')
-    nombre_hoja = _xml_texto(hoja[:31])
+    return hoja_xml, ultima
+
+
+def escribir_xlsx(ruta, hojas) -> None:
+    """XLSX con una o varias hojas: ``hojas = [(nombre, encabezados, filas), ...]``.
+
+    ``Decimal`` e ``int`` van como números; el texto como texto plano (con :func:`neutralizar_formula`)."""
+    if not hojas:
+        raise ValueError("Se necesita al menos una hoja.")
+    nombres, xmls, rangos = [], [], []
+    for nombre, encabezados, filas in hojas:
+        xml, rango = _hoja_xml(encabezados, filas)
+        base = "".join(ch for ch in str(nombre) if ch not in '[]:*?/\\')[:31] or f"Hoja{len(nombres) + 1}"
+        while base in nombres:
+            base = (base[:28] + f"_{len(nombres) + 1}")[:31]
+        nombres.append(base)
+        xmls.append(xml)
+        rangos.append(rango)
+    tipos_hojas = "".join(
+        f'<Override PartName="/xl/worksheets/sheet{i}.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        for i in range(1, len(xmls) + 1))
+    hojas_wb = "".join(f'<sheet name="{_xml_texto(n)}" sheetId="{i}" r:id="rId{i}"/>'
+                       for i, n in enumerate(nombres, start=1))
+    filtros = "".join(
+        f'<definedName name="_xlnm._FilterDatabase" localSheetId="{i}" hidden="1">'
+        f"'{_xml_texto(n)}'!$A$1:${rango.rstrip('0123456789')}${rango.lstrip('ABCDEFGHIJKLMNOPQRSTUVWXYZ')}"
+        "</definedName>" for i, (n, rango) in enumerate(zip(nombres, rangos)))
+    rels_hojas = "".join(
+        f'<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/'
+        f'relationships/worksheet" Target="worksheets/sheet{i}.xml"/>' for i in range(1, len(xmls) + 1))
+    id_estilos = len(xmls) + 1
     partes = {
         "[Content_Types].xml": (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -996,8 +1236,7 @@ def exportar_xlsx(ruta, movs, hoja: str = "Movimientos") -> None:
             '<Default Extension="xml" ContentType="application/xml"/>'
             '<Override PartName="/xl/workbook.xml" '
             'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
-            '<Override PartName="/xl/worksheets/sheet1.xml" '
-            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            + tipos_hojas +
             '<Override PartName="/xl/styles.xml" '
             'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
             '</Types>'),
@@ -1010,16 +1249,13 @@ def exportar_xlsx(ruta, movs, hoja: str = "Movimientos") -> None:
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
             'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-            f'<sheets><sheet name="{nombre_hoja}" sheetId="1" r:id="rId1"/></sheets>'
-            f'<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'
-            f"'{nombre_hoja}'!$A$1:${_col(len(COLUMNAS_EXPORTAR) - 1)}${len(filas)}</definedName>"
-            '</definedNames></workbook>'),
+            f'<sheets>{hojas_wb}</sheets>'
+            f'<definedNames>{filtros}</definedNames></workbook>'),
         "xl/_rels/workbook.xml.rels": (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/'
-            'relationships/worksheet" Target="worksheets/sheet1.xml"/>'
-            '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/'
+            + rels_hojas +
+            f'<Relationship Id="rId{id_estilos}" Type="http://schemas.openxmlformats.org/officeDocument/2006/'
             'relationships/styles" Target="styles.xml"/></Relationships>'),
         "xl/styles.xml": (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -1034,8 +1270,9 @@ def exportar_xlsx(ruta, movs, hoja: str = "Movimientos") -> None:
             '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'
             '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
             '</styleSheet>'),
-        "xl/worksheets/sheet1.xml": hoja_xml,
     }
+    for i, xml in enumerate(xmls, start=1):
+        partes[f"xl/worksheets/sheet{i}.xml"] = xml
     with zipfile.ZipFile(ruta, "w", zipfile.ZIP_DEFLATED) as z:
         for nombre, contenido in partes.items():
             z.writestr(nombre, contenido)
