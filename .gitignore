@@ -35,3 +35,6 @@ movimientos*.xlsx
 bot_config*.json
 # Excepción: es un documento (prompt), no una clave
 !prompts/opus_1_credenciales_ed25519.md
+# Archivos que guarda el generador de claves de Binance (AsymmetricKeyGenerator)
+*rivate_key*
+*ublic_key*
